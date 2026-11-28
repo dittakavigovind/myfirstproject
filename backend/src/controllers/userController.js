@@ -173,6 +173,7 @@ exports.updateProfile = async (req, res) => {
         delete updates.walletBalance;
         delete updates.password;
         delete updates.profileWelcomeWhatsappSent;
+        delete updates.profileReminderWhatsappSent;
 
         if (updates.displayName && !updates.name) {
             updates.name = updates.displayName;

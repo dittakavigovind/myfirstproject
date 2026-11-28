@@ -169,8 +169,9 @@ const userSchema = new mongoose.Schema({
     // Session tracking to restrict multi-device login
     sessionVersion: { type: Number, default: 0 },
 
-    // Track one-time WhatsApp message after initial profile setup
-    profileWelcomeWhatsappSent: { type: Boolean, default: false }
+    // Track one-time WhatsApp messages for onboarding & profile setup
+    profileWelcomeWhatsappSent: { type: Boolean, default: false },
+    profileReminderWhatsappSent: { type: Boolean, default: false }
 }, { timestamps: true });
 
 // Pre-validate hook to lowercase gender

@@ -557,6 +557,9 @@ initOnlineNotificationCron();
 const { initDailyHoroscopeCron } = require('./src/cron/dailyHoroscopeCron');
 initDailyHoroscopeCron();
 
+const { initProfileReminderCron } = require('./src/cron/profileReminderCron');
+initProfileReminderCron();
+
 const PORT = process.env.PORT || 5000;
 server.listen(PORT, '0.0.0.0', () => {
     console.log(`Server running on port ${PORT}`);
