@@ -5,6 +5,8 @@ const { geocodePlace, searchPlaces } = require('../utils/geocoder');
 const seoController = require('./seoController');
 const { triggerDeployment } = require('../services/deploymentService');
 
+const hasActiveService = (astro) => Boolean(astro?.isChatOnline || astro?.isVoiceOnline || astro?.isVideoOnline);
+
 /**
  * Generate Kundli for Request
  * POST /api/astro/kundli
@@ -180,7 +182,29 @@ exports.getAstrologers = async (req, res) => {
         // Filter out those where userId is null (User deleted) or role is NOT 'astrologer'
         astrologers = astrologers.filter(astro => astro.userId && astro.userId.role === 'astrologer');
 
-        res.json({ success: true, data: astrologers });
+        // Self-heal stale isOnline=true records where no consultation channel has been active for >60s
+        const staleCutoff = Date.now() - 60 * 1000;
+        const staleDocs = astrologers.filter(astro =>
+            astro.isOnline &&
+            !hasActiveService(astro) &&
+            (!astro.lastOnlineAt || new Date(astro.lastOnlineAt).getTime() < staleCutoff)
+        );
+        if (staleDocs.length > 0) {
+            const staleAstroIds = staleDocs.map(a => a._id);
+            const staleUserIds = staleDocs.map(a => a.userId?._id || a.userId).filter(Boolean);
+            await Promise.all([
+                Astrologer.updateMany({ _id: { $in: staleAstroIds } }, { $set: { isOnline: false } }),
+                staleUserIds.length > 0 ? User.updateMany({ _id: { $in: staleUserIds } }, { $set: { isOnline: false } }) : Promise.resolve()
+            ]).catch(err => console.warn('Self-heal stale isOnline warning:', err));
+        }
+
+        const normalizedAstrologers = astrologers.map(astro => {
+            const obj = astro.toObject ? astro.toObject() : { ...astro };
+            obj.isOnline = hasActiveService(obj);
+            return obj;
+        });
+
+        res.json({ success: true, data: normalizedAstrologers });
     } catch (error) {
         console.error('Fetch Astrologers Error:', error);
         res.status(500).json({ message: 'Server Error' });
@@ -257,7 +281,10 @@ exports.getAstrologerById = async (req, res) => {
             if (theirBlock) isBlockedByThem = true;
         }
 
-        res.json({ success: true, data: astrologer, isBlockedByMe, isBlockedByThem });
+        const astrologerObj = astrologer.toObject ? astrologer.toObject() : { ...astrologer };
+        astrologerObj.isOnline = hasActiveService(astrologerObj);
+
+        res.json({ success: true, data: astrologerObj, isBlockedByMe, isBlockedByThem });
     } catch (error) {
         console.error('Fetch Astrologer Error:', error);
         res.status(500).json({ message: 'Server Error' });
@@ -522,7 +549,14 @@ exports.updateAstrologer = async (req, res) => {
             astrologer.charges = charges;
         }
         if (rating) astrologer.rating = rating;
-        if (isOnline !== undefined) astrologer.isOnline = isOnline;
+        if (isOnline !== undefined) {
+            astrologer.isOnline = isOnline;
+            if (isOnline === false) {
+                astrologer.isChatOnline = false;
+                astrologer.isVoiceOnline = false;
+                astrologer.isVideoOnline = false;
+            }
+        }
         if (isActive !== undefined) {
             astrologer.isActive = isActive;
             if (isActive === false) {
@@ -564,7 +598,7 @@ exports.updateAstrologer = async (req, res) => {
             userUpdatePayload.callPrice = parseFloat(charges.callPerMinute) || 0;
             userUpdatePayload.videoPrice = parseFloat(charges.videoPerMinute) || 0;
         }
-        if (isActive === false) {
+        if (isActive === false || isOnline === false) {
             userUpdatePayload.isOnline = false;
             userUpdatePayload.isChatOnline = false;
             userUpdatePayload.isVoiceOnline = false;

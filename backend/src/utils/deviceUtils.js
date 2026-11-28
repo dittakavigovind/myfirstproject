@@ -27,6 +27,28 @@ exports.getClientPlatform = (req) => {
     return 'Website';
 };
 
+exports.normalizeDeviceOs = (rawOs, userAgent = '') => {
+    const osLower = String(rawOs || '').trim().toLowerCase();
+    if (osLower === 'android') return 'Android';
+    if (osLower === 'ios') return 'iOS';
+    if (osLower === 'windows') return 'Windows';
+    if (osLower === 'mac' || osLower === 'macos') return 'Mac';
+    if (osLower === 'linux') return 'Linux';
+
+    if (rawOs && osLower !== 'unknown' && osLower !== 'web') {
+        return String(rawOs).trim();
+    }
+
+    const uaLower = String(userAgent || '').toLowerCase();
+    if (uaLower.includes('android')) return 'Android';
+    if (uaLower.includes('iphone') || uaLower.includes('ipad') || uaLower.includes('ipod')) return 'iOS';
+    if (uaLower.includes('windows')) return 'Windows';
+    if (uaLower.includes('mac os') || uaLower.includes('macintosh')) return 'Mac';
+    if (uaLower.includes('linux')) return 'Linux';
+
+    return osLower === 'web' ? 'Web' : 'Unknown';
+};
+
 exports.getDeviceInfo = async (req) => {
     const userAgent = req.headers['user-agent'] || '';
 
@@ -36,18 +58,7 @@ exports.getDeviceInfo = async (req) => {
     const deviceMake = req.headers['x-device-make'] || '';
     const appVersion = req.headers['x-app-version'] || '';
     const platform = exports.getClientPlatform(req);
-
-    let os = 'Unknown';
-    if (explicitOs) {
-        os = explicitOs;
-    } else {
-        const uaLower = userAgent.toLowerCase();
-        if (uaLower.includes('android')) os = 'Android';
-        else if (uaLower.includes('iphone') || uaLower.includes('ipad') || uaLower.includes('ipod')) os = 'iOS';
-        else if (uaLower.includes('windows')) os = 'Windows';
-        else if (uaLower.includes('mac os') || uaLower.includes('macintosh')) os = 'Mac';
-        else if (uaLower.includes('linux')) os = 'Linux';
-    }
+    const os = exports.normalizeDeviceOs(explicitOs, userAgent);
 
     let ip = req.headers['x-forwarded-for'] || req.socket?.remoteAddress || req.connection?.remoteAddress || req.ip || '';
     if (ip && typeof ip === 'string' && ip.includes(',')) {

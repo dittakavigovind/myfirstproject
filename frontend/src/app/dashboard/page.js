@@ -5,7 +5,8 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import API from '../../lib/api';
-import { SERVER_BASE } from '../../lib/urlHelper';
+import { SERVER_BASE, resolveImageUrl } from '../../lib/urlHelper';
+import UserAvatar from '../../components/common/UserAvatar';
 import { addMoney, verifyPayment } from '../../services/walletService';
 import LocationSearch from '../../components/LocationSearch';
 import DatePicker from "react-datepicker";
@@ -539,12 +540,14 @@ export default function Dashboard() {
                             <div className="flex flex-col items-center mb-8 relative">
                                 <div className="w-28 h-28 rounded-full bg-slate-50 p-1.5 shadow-inner mb-4 relative group-hover:scale-105 transition-transform duration-300">
                                     <div className="w-full h-full rounded-full bg-white flex items-center justify-center text-4xl text-slate-300 overflow-hidden shadow-sm border border-slate-100 relative">
-                                        {user.profileImage ? (
-                                            <img src={user.profileImage} alt="Profile" className="w-full h-full object-cover" />
-                                        ) : (user.role === 'astrologer' && user.astrologerProfile?.image ?
-                                            <img src={user.astrologerProfile.image} alt="Profile" className="w-full h-full object-cover" /> :
-                                            (user.name?.[0] || <UserIcon size={40} />)
-                                        )}
+                                        <UserAvatar
+                                            src={resolveImageUrl(user.profileImage) ? user.profileImage : (user.role === 'astrologer' ? user.astrologerProfile?.image : null)}
+                                            name={user.name}
+                                            alt="Profile"
+                                            className="w-full h-full object-cover"
+                                            fallbackClassName="w-full h-full flex items-center justify-center text-4xl font-black text-indigo-600 bg-indigo-50 select-none"
+                                            iconSize={40}
+                                        />
                                     </div>
                                     <div className="absolute bottom-1 right-1 w-6 h-6 bg-green-500 rounded-full border-4 border-white"></div>
                                 </div>
@@ -994,11 +997,14 @@ export default function Dashboard() {
                                     <div className="flex justify-center mb-6">
                                         <div className="relative group cursor-pointer w-24 h-24">
                                             <div className="w-24 h-24 rounded-full overflow-hidden border-2 border-dashed border-indigo-200 bg-slate-50 flex items-center justify-center relative hover:bg-slate-100 transition-colors">
-                                                {editForm.profileImage ? (
-                                                    <img src={editForm.profileImage} alt="Profile" className="w-full h-full object-cover" />
-                                                ) : (
-                                                    <UserIcon size={32} className="text-slate-300" />
-                                                )}
+                                                <UserAvatar
+                                                    src={editForm.profileImage}
+                                                    name={editForm.name || user.name}
+                                                    alt="Profile"
+                                                    className="w-full h-full object-cover"
+                                                    fallbackClassName="w-full h-full flex items-center justify-center text-2xl font-black text-indigo-500 bg-indigo-50 select-none"
+                                                    iconSize={32}
+                                                />
                                                 <div className="absolute inset-0 bg-black/30 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
                                                     <Edit2 size={20} className="text-white" />
                                                 </div>

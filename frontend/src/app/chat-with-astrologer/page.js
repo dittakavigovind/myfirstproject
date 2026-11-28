@@ -172,7 +172,7 @@ export default function ChatAstrologersPage() {
                                                     />
                                                 </div>
                                             </div>
-                                            {astro.isOnline && (
+                                            {(astro.isChatOnline || astro.isVoiceOnline || astro.isVideoOnline) && (
                                                 <div className="absolute bottom-1 right-1 w-3 h-3 bg-green-500 border-2 border-white rounded-full z-10"></div>
                                             )}
                                         </div>

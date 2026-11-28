@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useAuth } from '../context/AuthContext';
+import UserAvatar from './common/UserAvatar';
 import { LayoutDashboard, User, MessageCircle, LogOut, Star, IndianRupee, FileText } from 'lucide-react';
 
 export default function AstrologerSidebar() {
@@ -79,11 +80,13 @@ export default function AstrologerSidebar() {
             <div className="p-4 border-t border-slate-100">
                 <div className="flex items-center gap-3 px-3 py-2 rounded-lg bg-slate-50">
                     <div className="w-8 h-8 rounded-full bg-slate-200 flex items-center justify-center text-slate-600 font-bold overflow-hidden">
-                        {user.profileImage ? (
-                            <img src={user.profileImage} alt="Profile" className="w-full h-full object-cover" />
-                        ) : (
-                            user.name?.[0]
-                        )}
+                        <UserAvatar
+                            src={user.profileImage}
+                            name={user.name}
+                            className="w-full h-full object-cover"
+                            fallbackClassName="w-full h-full flex items-center justify-center text-slate-600 font-bold text-sm"
+                            iconSize={16}
+                        />
                     </div>
                     <div className="flex-1 overflow-hidden">
                         <p className="text-sm font-semibold text-slate-700 truncate">{user.name}</p>

@@ -365,7 +365,24 @@ function chatSocket(io) {
                 const activeAstroSockets = await io.in(`astro_${astrologerId}`).fetchSockets();
 
                 if (activeAstroSockets.length === 0) {
-                    console.log(`[Socket] Astrologer ${astrologerId} app closed/disconnected. Retaining online status for background FCM push alerts.`);
+                    const astro = await Astrologer.findById(astrologerId);
+                    if (astro && astro.isOnline && !astro.isChatOnline && !astro.isVoiceOnline && !astro.isVideoOnline) {
+                        astro.isOnline = false;
+                        await astro.save();
+                        if (astro.userId) {
+                            await User.findByIdAndUpdate(astro.userId, { isOnline: false });
+                        }
+                        io.emit('astrologer_status_changed', {
+                            astrologerId,
+                            isOnline: false,
+                            isChatOnline: false,
+                            isVoiceOnline: false,
+                            isVideoOnline: false,
+                            isBusy: astro.isBusy
+                        });
+                    } else {
+                        console.log(`[Socket] Astrologer ${astrologerId} app closed/disconnected. Retaining online status for background FCM push alerts.`);
+                    }
 
                     // Only handle active ongoing consultations (NOT newly initiated requests, which have their own 60s ring timeout)
                     const activeOngoingSessions = await Session.find({

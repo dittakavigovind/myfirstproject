@@ -122,9 +122,17 @@ function AdminAstrologerDetailsPage() {
                         <h1 className="text-3xl md:text-5xl font-black mb-2 leading-tight">
                             {astroData.displayName}
                         </h1>
-                        <p className="text-blue-200 text-lg flex items-center md:items-start justify-center md:justify-start gap-2">
+                        <p className="text-blue-200 text-lg flex flex-wrap items-center md:items-start justify-center md:justify-start gap-2">
                             <span className="opacity-70">{astroData.specialization || "Vedic Astrologer"}</span>
-                            {astroData.isOnline && <span className="px-2 py-0.5 bg-green-500/20 text-green-300 text-xs font-bold rounded-full border border-green-500/30">ONLINE</span>}
+                            {(astroData.isChatOnline || astroData.isVoiceOnline || astroData.isVideoOnline) ? (
+                                <span className="px-2.5 py-0.5 bg-green-500/20 text-green-300 text-xs font-bold rounded-full border border-green-500/30">
+                                    ONLINE
+                                </span>
+                            ) : (
+                                <span className="px-2.5 py-0.5 bg-slate-500/20 text-slate-300 text-xs font-bold rounded-full border border-slate-500/30">
+                                    OFFLINE
+                                </span>
+                            )}
                         </p>
                     </div>
                 </div>

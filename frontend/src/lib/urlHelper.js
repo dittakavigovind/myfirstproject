@@ -21,9 +21,18 @@ export const API_BASE = computedApiBase;
 export const resolveImageUrl = (path) => {
     if (!path) return null;
 
+    const trimmed = String(path).trim();
+    if (!trimmed) return null;
+
+    // Treat placeholder default-avatar.png values as unset so UI shows initial-letter fallback
+    const lower = trimmed.toLowerCase().split('?')[0];
+    if (lower === 'default-avatar.png' || lower.endsWith('/default-avatar.png')) {
+        return null;
+    }
+
     // Handle absolute URLs
-    if (path.startsWith('http') || path.startsWith('data:')) {
-        let transformed = path;
+    if (trimmed.startsWith('http') || trimmed.startsWith('data:')) {
+        let transformed = trimmed;
 
         // 1. Fix localhost leftovers and convert to current SERVER_BASE
         if (transformed.includes('localhost:5000')) {
@@ -46,7 +55,7 @@ export const resolveImageUrl = (path) => {
     }
 
     // Ensure path starts with a slash if it's relative
-    const relativePath = path.startsWith('/') ? path : `/${path}`;
+    const relativePath = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
 
     // If it's an upload from the backend, prepend SERVER_BASE and ensure /api prefix
     if (relativePath.startsWith('/uploads/')) {

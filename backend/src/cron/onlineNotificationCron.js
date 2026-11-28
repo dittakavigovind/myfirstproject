@@ -13,18 +13,51 @@ exports.initOnlineNotificationCron = () => {
             const twoHoursAgo = new Date(now.getTime() - 2 * 60 * 60 * 1000);
             const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
 
+            // Auto-heal stale master isOnline=true records with zero active channels after 60s
+            const staleAstros = await Astrologer.find({
+                isOnline: true,
+                isChatOnline: { $ne: true },
+                isVoiceOnline: { $ne: true },
+                isVideoOnline: { $ne: true },
+                $or: [
+                    { lastOnlineAt: { $exists: false } },
+                    { lastOnlineAt: null },
+                    { lastOnlineAt: { $lte: oneMinuteAgo } }
+                ]
+            }).select('_id userId');
+
+            if (staleAstros.length > 0) {
+                const staleAstroIds = staleAstros.map(a => a._id);
+                const staleUserIds = staleAstros.map(a => a.userId).filter(Boolean);
+                await Astrologer.updateMany({ _id: { $in: staleAstroIds } }, { $set: { isOnline: false } });
+                if (staleUserIds.length > 0) {
+                    await User.updateMany({ _id: { $in: staleUserIds } }, { $set: { isOnline: false } });
+                }
+            }
+
             // Find astrologers who:
-            // 1. Are currently online
+            // 1. Have at least one consultation service actually online
             // 2. Have been online for at least 1 minute (lastOnlineAt <= oneMinuteAgo)
             // 3. Haven't had a notification sent in the last 2 hours (lastOnlineNotificationSentAt is null or < twoHoursAgo)
             const eligibleAstrologers = await Astrologer.find({
                 isOnline: true,
-                lastOnlineAt: { $lte: oneMinuteAgo },
-                $or: [
-                    { lastOnlineNotificationSentAt: { $exists: false } },
-                    { lastOnlineNotificationSentAt: null },
-                    { lastOnlineNotificationSentAt: { $lt: twoHoursAgo } }
-                ]
+                $and: [
+                    {
+                        $or: [
+                            { isChatOnline: true },
+                            { isVoiceOnline: true },
+                            { isVideoOnline: true }
+                        ]
+                    },
+                    {
+                        $or: [
+                            { lastOnlineNotificationSentAt: { $exists: false } },
+                            { lastOnlineNotificationSentAt: null },
+                            { lastOnlineNotificationSentAt: { $lt: twoHoursAgo } }
+                        ]
+                    }
+                ],
+                lastOnlineAt: { $lte: oneMinuteAgo }
             });
 
             if (eligibleAstrologers.length === 0) {

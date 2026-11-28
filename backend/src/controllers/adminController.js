@@ -8,6 +8,20 @@ const Transaction = require('../models/Transaction');
 const mongoose = require('mongoose');
 const { Parser } = require('json2csv');
 const ArchivedUser = require('../models/ArchivedUser');
+const { normalizeDeviceOs } = require('../utils/deviceUtils');
+
+const enrichUserDeviceFields = (u) => {
+    if (!u) return u;
+    if (!u.firstLoginPlatform || u.firstLoginPlatform === 'Unknown') {
+        const ua = (u.deviceInfo?.userAgent || '').toLowerCase();
+        const isApp = ua.includes('; wv') || ua.includes('wv;') || ua.includes('capacitor') || (ua.includes('android') && ua.includes('version/4.0')) || !!u.deviceInfo?.appVersion;
+        u.firstLoginPlatform = isApp ? 'APP' : 'Website';
+    }
+    if (u.deviceInfo) {
+        u.deviceInfo.os = normalizeDeviceOs(u.deviceInfo.os, u.deviceInfo.userAgent);
+    }
+    return u;
+};
 
 // @desc    Add wallet balance manually
 // @route   POST /api/admin/manual-wallet
@@ -434,14 +448,7 @@ exports.bypassWaitlist = async (req, res) => {
 exports.getAllUsers = async (req, res) => {
     try {
         const users = await User.find().select('-password').sort({ createdAt: -1 }).lean();
-        const mappedUsers = users.map(u => {
-            if (!u.firstLoginPlatform || u.firstLoginPlatform === 'Unknown') {
-                const ua = (u.deviceInfo?.userAgent || '').toLowerCase();
-                const isApp = ua.includes('; wv') || ua.includes('wv;') || ua.includes('capacitor') || (ua.includes('android') && ua.includes('version/4.0')) || !!u.deviceInfo?.appVersion;
-                u.firstLoginPlatform = isApp ? 'APP' : 'Website';
-            }
-            return u;
-        });
+        const mappedUsers = users.map(enrichUserDeviceFields);
         res.json(mappedUsers);
     } catch (error) {
         console.error(error);
@@ -479,12 +486,7 @@ exports.getUserById = async (req, res) => {
         // Check if there is an astrologer profile associated with this user
         const astrologerProfile = await Astrologer.findOne({ userId: user._id });
         
-        const userData = user.toObject();
-        if (!userData.firstLoginPlatform || userData.firstLoginPlatform === 'Unknown') {
-            const ua = (userData.deviceInfo?.userAgent || '').toLowerCase();
-            const isApp = ua.includes('; wv') || ua.includes('wv;') || ua.includes('capacitor') || (ua.includes('android') && ua.includes('version/4.0')) || !!userData.deviceInfo?.appVersion;
-            userData.firstLoginPlatform = isApp ? 'APP' : 'Website';
-        }
+        const userData = enrichUserDeviceFields(user.toObject());
 
         if (astrologerProfile) {
             userData.astrologerProfile = astrologerProfile;
@@ -608,6 +610,16 @@ exports.exportUsersCSV = async (req, res) => {
     try {
         const users = await User.find().select('-password').sort({ createdAt: -1 });
 
+        const formatDateYMD = (rawDate) => {
+            if (!rawDate) return '';
+            const str = String(rawDate).trim();
+            const ymd = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
+            if (ymd) return `${ymd[3]}-${ymd[2]}-${ymd[1]}`;
+            const d = new Date(str);
+            if (isNaN(d.getTime())) return str;
+            return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
+        };
+
         const fields = [
             { label: 'Name', value: 'name' },
             { label: 'Email', value: 'email' },
@@ -616,6 +628,34 @@ exports.exportUsersCSV = async (req, res) => {
                 value: (row) => row.phone ? `\t${row.phone}` : ''
             },
             { label: 'Role', value: 'role' },
+            { label: 'Gender', value: 'gender' },
+            {
+                label: 'Date of Birth',
+                value: (row) => formatDateYMD(row.birthDetails?.date || row.birthDetails?.dob)
+            },
+            {
+                label: 'Time of Birth',
+                value: (row) => row.birthDetails?.time || row.birthDetails?.tob || ''
+            },
+            {
+                label: 'Place of Birth',
+                value: (row) => row.birthDetails?.place || row.birthDetails?.pob || ''
+            },
+            { label: 'Birth Latitude', value: (row) => row.birthDetails?.lat ?? '' },
+            { label: 'Birth Longitude', value: (row) => row.birthDetails?.lng ?? '' },
+            { label: 'Birth Timezone', value: (row) => row.birthDetails?.timezone || '' },
+            { label: 'Moon Sign (Rasi)', value: (row) => row.birthDetails?.moonSign || '' },
+            { label: 'Ascendant (Lagna)', value: (row) => row.birthDetails?.ascendant || '' },
+            {
+                label: 'Nakshatra',
+                value: (row) => row.birthDetails?.nakshatra
+                    ? (row.birthDetails?.pada ? `${row.birthDetails.nakshatra} (Pada ${row.birthDetails.pada})` : row.birthDetails.nakshatra)
+                    : ''
+            },
+            { label: 'Tithi', value: (row) => row.birthDetails?.tithi || '' },
+            { label: 'Vara', value: (row) => row.birthDetails?.vara || '' },
+            { label: 'Yoga', value: (row) => row.birthDetails?.yoga || '' },
+            { label: 'Karana', value: (row) => row.birthDetails?.karana || '' },
             {
                 label: 'First Login Platform',
                 value: (row) => {
@@ -625,6 +665,18 @@ exports.exportUsersCSV = async (req, res) => {
                     return isApp ? 'APP' : 'Website';
                 }
             },
+            {
+                label: 'Device OS',
+                value: (row) => normalizeDeviceOs(row.deviceInfo?.os, row.deviceInfo?.userAgent)
+            },
+            { label: 'Device Make', value: (row) => row.deviceInfo?.deviceMake || '' },
+            { label: 'Device Model', value: (row) => row.deviceInfo?.deviceModel || '' },
+            { label: 'App Version', value: (row) => row.deviceInfo?.appVersion || '' },
+            { label: 'Login IP', value: (row) => row.deviceInfo?.location?.ip || '' },
+            { label: 'Login City', value: (row) => row.deviceInfo?.location?.city || '' },
+            { label: 'Login Region', value: (row) => row.deviceInfo?.location?.region || '' },
+            { label: 'Login Country', value: (row) => row.deviceInfo?.location?.country || '' },
+            { label: 'User Agent', value: (row) => row.deviceInfo?.userAgent || '' },
             {
                 label: 'Joined',
                 value: (row) => {
@@ -636,8 +688,11 @@ exports.exportUsersCSV = async (req, res) => {
                     return `${day}-${month}-${year}`;
                 }
             },
-            { label: 'Wallet Balance', value: 'walletBalance' },
-            { label: 'Gender', value: 'gender' }
+            {
+                label: 'Last Login',
+                value: (row) => row.lastLogin ? new Date(row.lastLogin).toISOString() : ''
+            },
+            { label: 'Wallet Balance', value: 'walletBalance' }
         ];
 
         const json2csvParser = new Parser({ fields });

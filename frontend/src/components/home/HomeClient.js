@@ -482,7 +482,7 @@ export default function HomeClient() {
                           <div className="flex flex-row gap-5 items-start">
                             <div className="flex-shrink-0 flex flex-col items-center">
                               <div className="relative">
-                                <div className={`w-24 h-24 rounded-full p-1 border-[3px] ${astro.isOnline ? 'border-emerald-500' : 'border-orange-400'}`}>
+                                <div className={`w-24 h-24 rounded-full p-1 border-[3px] ${(astro.isChatOnline || astro.isVoiceOnline || astro.isVideoOnline) ? 'border-emerald-500' : 'border-orange-400'}`}>
                                   <div className="w-full h-full rounded-full overflow-hidden">
                                     {astro.image ? (
                                       <img src={astro.image} alt={astro.displayName} className="w-full h-full object-cover" />
@@ -493,7 +493,7 @@ export default function HomeClient() {
                                     )}
                                   </div>
                                 </div>
-                                {astro.isOnline && <div className="absolute bottom-2 right-2 w-4 h-4 bg-emerald-500 border-2 border-white rounded-full z-10" />}
+                                {(astro.isChatOnline || astro.isVoiceOnline || astro.isVideoOnline) && <div className="absolute bottom-2 right-2 w-4 h-4 bg-emerald-500 border-2 border-white rounded-full z-10" />}
                               </div>
                               <div className="mt-2 flex flex-col items-center">
                                 <div className="flex items-center gap-1 text-amber-500 font-bold text-sm">

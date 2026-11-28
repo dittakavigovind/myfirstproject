@@ -7,6 +7,7 @@ import { MessageCircle, Phone, Menu, X, User, LogOut, ChevronDown } from 'lucide
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import ConfirmationModal from './ConfirmationModal';
+import UserAvatar from './common/UserAvatar';
 import { resolveImageUrl, API_BASE } from '../lib/urlHelper';
 import toast from 'react-hot-toast';
 
@@ -155,13 +156,13 @@ export default function Navbar() {
                                                     <span className={`absolute -top-1 -right-1 w-3 h-3 ${user.role === 'admin' ? 'bg-red-500' : 'bg-green-500'} rounded-full border-2 border-[#0b1c3d]`}></span>
                                                 )}
                                                 <div className="w-full h-full rounded-full bg-slate-800 overflow-hidden">
-                                                    {user.profileImage ? (
-                                                        <img src={user.profileImage} alt={user.name} className="w-full h-full object-cover" />
-                                                    ) : (
-                                                        <div className="w-full h-full flex items-center justify-center text-xs font-bold text-slate-400">
-                                                            {user.name?.charAt(0)}
-                                                        </div>
-                                                    )}
+                                                    <UserAvatar
+                                                        src={user.profileImage}
+                                                        name={user.name}
+                                                        className="w-full h-full object-cover"
+                                                        fallbackClassName="w-full h-full flex items-center justify-center text-xs font-bold text-slate-300"
+                                                        iconSize={16}
+                                                    />
                                                 </div>
                                             </div>
                                         </Link>
@@ -186,11 +187,13 @@ export default function Navbar() {
                             <div className="lg:hidden flex items-center gap-4">
                                 {user && (
                                     <Link href="/dashboard" className="w-8 h-8 rounded-full bg-astro-yellow text-astro-navy flex items-center justify-center font-bold text-xs shadow-md overflow-hidden relative">
-                                        {user.profileImage ? (
-                                            <img src={user.profileImage} alt={user.name} className="w-full h-full object-cover" />
-                                        ) : (
-                                            user.name?.charAt(0)
-                                        )}
+                                        <UserAvatar
+                                            src={user.profileImage}
+                                            name={user.name}
+                                            className="w-full h-full object-cover"
+                                            fallbackClassName="w-full h-full flex items-center justify-center font-bold text-xs text-astro-navy"
+                                            iconSize={16}
+                                        />
                                     </Link>
                                 )}
                                 <button

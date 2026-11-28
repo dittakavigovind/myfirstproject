@@ -188,7 +188,7 @@ export default function Explore() {
         
         if (advancedFilters.sortBy === "Popularity") {
             sorted.sort((a, b) => {
-                const isOnline = (astro) => astro.isChatOnline || astro.isVoiceOnline;
+                const isOnline = (astro) => astro.isChatOnline || astro.isVoiceOnline || astro.isVideoOnline;
                 const isFollowing = (astro) => followingIds.includes(astro._id || astro.id);
                 const getSessionCount = (astro) => sessionCounts[astro._id || astro.id] || 0;
                 const getCreatedTime = (astro) => astro.createdAt ? new Date(astro.createdAt).getTime() : 0;

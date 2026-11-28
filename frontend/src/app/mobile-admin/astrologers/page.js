@@ -181,16 +181,18 @@ export default function MobileAstroDashboard() {
         setSaving(false);
     };
 
+    const isAstroOnline = (a) => Boolean(a?.isChatOnline || a?.isVoiceOnline || a?.isVideoOnline);
+
     const searchLower = search.toLowerCase().trim();
     const filtered = astros.filter(a => {
         // Status filter shortcuts
-        if (searchLower === 'online') return a.isOnline;
-        if (searchLower === 'offline') return !a.isOnline;
+        if (searchLower === 'online') return isAstroOnline(a);
+        if (searchLower === 'offline') return !isAstroOnline(a);
         if (searchLower === 'chat') return a.isChatOnline;
         if (searchLower === 'call') return a.isVoiceOnline;
         if (searchLower === 'video') return a.isVideoOnline;
         if (searchLower === 'recent-online' || searchLower === 'recent online') {
-            if (a.isOnline) return true;
+            if (isAstroOnline(a)) return true;
             const time = a.lastOnlineAt || a.userId?.lastOnlineAt;
             if (!time) return false;
             const diffHours = (Date.now() - new Date(time).getTime()) / (1000 * 60 * 60);
@@ -211,7 +213,7 @@ export default function MobileAstroDashboard() {
         // 1. Recent Online: Recent to Past (Newest First)
         if (sortBy === 'online_recent_to_past' || sortBy === 'recent_online') {
             const getOnlineScore = (astro) => {
-                if (astro.isOnline) return Date.now() + 10000000; // Live online right now is highest priority
+                if (isAstroOnline(astro)) return Date.now() + 10000000; // Live online right now is highest priority
                 const d = astro.lastOnlineAt || astro.userId?.lastOnlineAt;
                 return d ? new Date(d).getTime() : 0;
             };
@@ -221,7 +223,7 @@ export default function MobileAstroDashboard() {
         // 2. Recent Online: Past to Recent (Oldest First)
         if (sortBy === 'online_past_to_recent' || sortBy === 'oldest_online') {
             const getOnlineScore = (astro) => {
-                if (astro.isOnline) return Date.now() + 10000000;
+                if (isAstroOnline(astro)) return Date.now() + 10000000;
                 const d = astro.lastOnlineAt || astro.userId?.lastOnlineAt;
                 return d ? new Date(d).getTime() : 0;
             };
@@ -282,9 +284,9 @@ export default function MobileAstroDashboard() {
     });
 
     const totalAstros = astros.length;
-    const onlineAstros = astros.filter(a => a.isOnline).length;
+    const onlineAstros = astros.filter(isAstroOnline).length;
     const recentOnlineAstros = astros.filter(a => {
-        if (a.isOnline) return true;
+        if (isAstroOnline(a)) return true;
         const time = a.lastOnlineAt || a.userId?.lastOnlineAt;
         if (!time) return false;
         const diffHours = (Date.now() - new Date(time).getTime()) / (1000 * 60 * 60);
@@ -510,11 +512,11 @@ export default function MobileAstroDashboard() {
                                                     )}
                                                 </div>
                                                 <div className="flex flex-wrap items-center gap-2 mt-2">
-                                                    <div className={`flex items-center gap-1.5 text-[10px] font-bold px-2 py-0.5 rounded-full border ${astro.isOnline ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-slate-800 text-slate-500 border-slate-700'}`}>
-                                                        <span className={`w-1.5 h-1.5 rounded-full ${astro.isOnline ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'}`}></span>
-                                                        {astro.isOnline ? 'ONLINE' : 'OFFLINE'}
+                                                    <div className={`flex items-center gap-1.5 text-[10px] font-bold px-2 py-0.5 rounded-full border ${isAstroOnline(astro) ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-slate-800 text-slate-500 border-slate-700'}`}>
+                                                        <span className={`w-1.5 h-1.5 rounded-full ${isAstroOnline(astro) ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'}`}></span>
+                                                        {isAstroOnline(astro) ? 'ONLINE' : 'OFFLINE'}
                                                     </div>
-                                                    {astro.isOnline && (
+                                                    {isAstroOnline(astro) && (
                                                         <div className="flex gap-1">
                                                             {astro.isChatOnline && <span className="bg-blue-500/20 text-blue-400 text-[9px] font-bold px-1.5 py-0.5 rounded uppercase">Chat</span>}
                                                             {astro.isVoiceOnline && <span className="bg-amber-500/20 text-amber-400 text-[9px] font-bold px-1.5 py-0.5 rounded uppercase">Call</span>}
@@ -542,7 +544,7 @@ export default function MobileAstroDashboard() {
                                                                     )}
                                                                 </div>
 
-                                                                {!astro.isOnline && onlineInfo.hasLogin && (
+                                                                {!isAstroOnline(astro) && onlineInfo.hasLogin && (
                                                                     <div 
                                                                         className="inline-flex items-center gap-1 text-[10px] bg-slate-800/50 hover:bg-slate-800 px-2 py-0.5 rounded-md border border-slate-700/50 text-slate-400 transition cursor-help"
                                                                         title={`Last Online: ${onlineInfo.full}`}

@@ -15,6 +15,7 @@ import { SERVER_BASE, resolveImageUrl } from '../../lib/urlHelper';
 import DatePicker from 'react-datepicker';
 import "react-datepicker/dist/react-datepicker.css";
 import CustomDateInput from '../../components/common/CustomDateInput';
+import UserAvatar from '../../components/common/UserAvatar';
 import { useAdmin } from '../../context/AdminContext';
 import BlogManager from '../../components/admin/BlogManager';
 import LogoSettings from '../../components/admin/LogoSettings';
@@ -27,6 +28,310 @@ import ExploreServicesSettings from '../../components/admin/ExploreServicesSetti
 import HeroCarouselSettings from '../../components/admin/HeroCarouselSettings';
 import GalleryManagerModal from '../../components/admin/GalleryManagerModal';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
+
+const MONTH_SHORT_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MONTH_FULL_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+function parseBirthDateParts(rawDate) {
+    if (!rawDate) return null;
+    const str = String(rawDate).trim();
+    const ymdMatch = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (ymdMatch) {
+        const year = Number(ymdMatch[1]);
+        const monthIndex = Number(ymdMatch[2]) - 1;
+        const day = Number(ymdMatch[3]);
+        if (monthIndex >= 0 && monthIndex <= 11 && day >= 1 && day <= 31) {
+            return { year, monthIndex, day };
+        }
+    }
+    const d = new Date(str);
+    if (isNaN(d.getTime())) return null;
+    return {
+        year: d.getFullYear(),
+        monthIndex: d.getMonth(),
+        day: d.getDate()
+    };
+}
+
+function formatBirthDateDisplay(rawDate) {
+    const parts = parseBirthDateParts(rawDate);
+    if (!parts) return '';
+    return `${String(parts.day).padStart(2, '0')} ${MONTH_SHORT_NAMES[parts.monthIndex]} ${parts.year}`;
+}
+
+function formatBirthTimeDisplay(rawTime) {
+    if (!rawTime) return '';
+    const str = String(rawTime).trim();
+    if (str.includes('T')) {
+        const d = new Date(str);
+        if (!isNaN(d.getTime())) {
+            return d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
+        }
+    }
+    const ampmMatch = str.match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*(am|pm)$/i);
+    if (ampmMatch) {
+        return `${parseInt(ampmMatch[1], 10)}:${ampmMatch[2]} ${ampmMatch[3].toUpperCase()}`;
+    }
+    const hmMatch = str.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
+    if (hmMatch) {
+        const hours = parseInt(hmMatch[1], 10);
+        const mins = hmMatch[2];
+        const ampm = hours >= 12 ? 'PM' : 'AM';
+        const h12 = hours % 12 || 12;
+        return `${String(h12).padStart(2, '0')}:${mins} ${ampm}`;
+    }
+    return str;
+}
+
+function matchesBirthSearch(u, queryLower) {
+    const rawDob = u?.birthDetails?.date || u?.birthDetails?.dob;
+    const parts = parseBirthDateParts(rawDob);
+    if (!parts) return false;
+
+    const dd = String(parts.day).padStart(2, '0');
+    const mm = String(parts.monthIndex + 1).padStart(2, '0');
+    const yyyy = String(parts.year);
+    const shortMonth = MONTH_SHORT_NAMES[parts.monthIndex].toLowerCase();
+    const fullMonth = MONTH_FULL_NAMES[parts.monthIndex].toLowerCase();
+    const extraSept = parts.monthIndex === 8 ? 'sept' : '';
+
+    const tokens = [
+        shortMonth,
+        fullMonth,
+        extraSept,
+        `${dd}-${mm}-${yyyy}`,
+        `${dd}/${mm}/${yyyy}`,
+        `${yyyy}-${mm}-${dd}`,
+        `${dd}-${mm}`,
+        `${dd}/${mm}`,
+        `${dd} ${shortMonth} ${yyyy}`,
+        `${dd} ${fullMonth} ${yyyy}`,
+        `${dd} ${shortMonth}`,
+        `${dd} ${fullMonth}`,
+        `${shortMonth} ${dd}`,
+        `${fullMonth} ${dd}`,
+        `${parts.day} ${shortMonth}`,
+        `${parts.day} ${fullMonth}`,
+        `${shortMonth} ${parts.day}`,
+        `${fullMonth} ${parts.day}`,
+        yyyy
+    ].filter(Boolean);
+
+    return tokens.some(token => token.includes(queryLower));
+}
+
+function formatCountryName(countryCode) {
+    if (!countryCode) return '';
+    try {
+        return new Intl.DisplayNames(['en'], { type: 'region' }).of(countryCode) || countryCode;
+    } catch {
+        return String(countryCode);
+    }
+}
+
+function matchesUserSearch(u, searchTerm, includeRoleAndStatus = false) {
+    const q = String(searchTerm || '').trim().toLowerCase();
+    if (!q) return true;
+
+    const countryName = formatCountryName(u.deviceInfo?.location?.country).toLowerCase();
+
+    const joinedStr = u.createdAt ? (() => {
+        const d = new Date(u.createdAt);
+        return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
+    })() : '';
+
+    const baseMatch =
+        u.name?.toLowerCase().includes(q) ||
+        u.email?.toLowerCase().includes(q) ||
+        u.phone?.toLowerCase().includes(q) ||
+        (u.firstLoginPlatform || '').toLowerCase().includes(q) ||
+        getNormalizedDeviceOs(u).toLowerCase().includes(q) ||
+        (u.deviceInfo?.deviceMake || '').toLowerCase().includes(q) ||
+        (u.deviceInfo?.deviceModel || '').toLowerCase().includes(q) ||
+        u.deviceInfo?.location?.city?.toLowerCase().includes(q) ||
+        countryName.includes(q) ||
+        joinedStr.includes(q) ||
+        matchesBirthSearch(u, q);
+
+    if (baseMatch) return true;
+
+    if (includeRoleAndStatus) {
+        return (
+            u.role?.toLowerCase().includes(q) ||
+            (u.isBlocked ? 'blocked' : 'active').includes(q)
+        );
+    }
+
+    return false;
+}
+
+function exportUsersListToCSV(users, filenamePrefix, searchTerm) {
+    const escapeCsv = (val) => {
+        if (val === null || val === undefined) return '""';
+        const str = String(val).replace(/"/g, '""');
+        return `"${str}"`;
+    };
+
+    const headers = [
+        'Name',
+        'Email',
+        'Phone',
+        'Role',
+        'Status',
+        'Gender',
+        'Date of Birth',
+        'Birth Month',
+        'Time of Birth',
+        'Place of Birth',
+        'Birth Latitude',
+        'Birth Longitude',
+        'Birth Timezone',
+        'Moon Sign (Rasi)',
+        'Ascendant (Lagna)',
+        'Nakshatra',
+        'Tithi',
+        'Vara',
+        'Yoga',
+        'Karana',
+        'First Login Platform',
+        'First Login At',
+        'Device OS',
+        'Device Make',
+        'Device Model',
+        'App Version',
+        'Login IP',
+        'Login City',
+        'Login Region',
+        'Login Country',
+        'User Agent',
+        'Joined',
+        'Last Login',
+        'Wallet Balance'
+    ];
+
+    const rows = users.map(u => {
+        const bd = u.birthDetails || {};
+        const rawDob = bd.date || bd.dob;
+        const dobParts = parseBirthDateParts(rawDob);
+        const dobFormatted = formatBirthDateDisplay(rawDob);
+        const birthMonth = dobParts ? MONTH_FULL_NAMES[dobParts.monthIndex] : '';
+        const tobFormatted = formatBirthTimeDisplay(bd.time || bd.tob);
+        const pob = bd.place || bd.pob || '';
+        const loc = u.deviceInfo?.location || {};
+        const countryName = formatCountryName(loc.country);
+        const joinedDate = u.createdAt ? (() => {
+            const d = new Date(u.createdAt);
+            return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
+        })() : '';
+        const firstLoginAt = u.firstLoginAt ? new Date(u.firstLoginAt).toLocaleString('en-IN') : '';
+        const lastLogin = u.lastLogin ? new Date(u.lastLogin).toLocaleString('en-IN') : '';
+        const nakshatra = bd.nakshatra ? (bd.pada ? `${bd.nakshatra} (Pada ${bd.pada})` : bd.nakshatra) : '';
+
+        return [
+            u.name || '',
+            u.email || '',
+            u.phone ? `\t${u.phone}` : '',
+            u.role || '',
+            u.isBlocked ? 'Blocked' : 'Active',
+            u.gender || '',
+            dobFormatted,
+            birthMonth,
+            tobFormatted,
+            pob,
+            bd.lat ?? '',
+            bd.lng ?? '',
+            bd.timezone || '',
+            bd.moonSign || '',
+            bd.ascendant || '',
+            nakshatra,
+            bd.tithi || '',
+            bd.vara || '',
+            bd.yoga || '',
+            bd.karana || '',
+            u.firstLoginPlatform || 'Website',
+            firstLoginAt,
+            getNormalizedDeviceOs(u),
+            u.deviceInfo?.deviceMake || '',
+            u.deviceInfo?.deviceModel || '',
+            u.deviceInfo?.appVersion || '',
+            loc.ip || '',
+            loc.city || '',
+            loc.region || '',
+            countryName,
+            u.deviceInfo?.userAgent || '',
+            joinedDate,
+            lastLogin,
+            u.walletBalance ?? 0
+        ].map(escapeCsv).join(',');
+    });
+
+    const csvContent = '\uFEFF' + [headers.map(escapeCsv).join(','), ...rows].join('\r\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const safeSearch = String(searchTerm || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+    const dateStamp = new Date().toISOString().split('T')[0];
+    const filename = safeSearch
+        ? `${filenamePrefix}_${safeSearch}_${dateStamp}.csv`
+        : `${filenamePrefix}_${dateStamp}.csv`;
+
+    link.href = url;
+    link.setAttribute('download', filename);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(url);
+}
+
+function getNormalizedDeviceOs(u) {
+    const rawOs = String(u?.deviceInfo?.os || '').trim();
+    const osLower = rawOs.toLowerCase();
+    if (osLower === 'android') return 'Android';
+    if (osLower === 'ios') return 'iOS';
+    if (osLower === 'windows') return 'Windows';
+    if (osLower === 'mac' || osLower === 'macos') return 'Mac';
+    if (osLower === 'linux') return 'Linux';
+    if (rawOs && osLower !== 'unknown' && osLower !== 'web') return rawOs;
+
+    const ua = String(u?.deviceInfo?.userAgent || '').toLowerCase();
+    if (ua.includes('android')) return 'Android';
+    if (ua.includes('iphone') || ua.includes('ipad') || ua.includes('ipod')) return 'iOS';
+    if (ua.includes('windows')) return 'Windows';
+    if (ua.includes('mac os') || ua.includes('macintosh')) return 'Mac';
+    if (ua.includes('linux')) return 'Linux';
+    return 'Unknown';
+}
+
+function PlatformAndOsCell({ user: u }) {
+    const isApp = (u.firstLoginPlatform || 'Website') === 'APP';
+    const deviceOs = getNormalizedDeviceOs(u);
+    const osBadgeClass = deviceOs === 'Android'
+        ? 'bg-green-50 text-green-700 border-green-200'
+        : deviceOs === 'iOS'
+            ? 'bg-slate-800 text-white border-slate-700'
+            : deviceOs === 'Unknown'
+                ? 'bg-slate-50 text-slate-400 border-slate-200'
+                : 'bg-slate-100 text-slate-600 border-slate-200';
+
+    return (
+        <div className="flex flex-wrap items-center gap-1.5">
+            {isApp ? (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-sm" title="First Login: Mobile App">
+                    <Smartphone size={13} className="text-emerald-600" />
+                    <span>APP</span>
+                </span>
+            ) : (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-sky-50 text-sky-700 border border-sky-200 shadow-sm" title="First Login: Website">
+                    <Globe size={13} className="text-sky-600" />
+                    <span>Website</span>
+                </span>
+            )}
+            <span className={`inline-flex items-center px-2 py-1 rounded-full text-[11px] font-bold border shadow-sm ${osBadgeClass}`} title={`Device OS: ${deviceOs}`}>
+                {deviceOs}
+            </span>
+        </div>
+    );
+}
 
 export default function AdminDashboard() {
     const { user, loading } = useAuth();
@@ -309,20 +614,17 @@ export default function AdminDashboard() {
         } catch (e) { console.error(e); }
     };
 
-    const handleExportUsers = async () => {
+    const handleExportUsers = (usersToExport = allMembers, prefix = 'all_members') => {
         try {
-            const res = await API.get('/admin/users/export', { responseType: 'blob' });
-            const url = window.URL.createObjectURL(new Blob([res.data]));
-            const link = document.createElement('a');
-            link.href = url;
-            link.setAttribute('download', `users_${new Date().toISOString().split('T')[0]}.csv`);
-            document.body.appendChild(link);
-            link.click();
-            link.remove();
-            toast.success('Members exported successfully');
+            if (!usersToExport || usersToExport.length === 0) {
+                toast.error('No matching users to export');
+                return;
+            }
+            exportUsersListToCSV(usersToExport, prefix, searchTerm);
+            toast.success(`Exported ${usersToExport.length} user${usersToExport.length === 1 ? '' : 's'} to CSV`);
         } catch (error) {
             console.error('Export Error:', error);
-            toast.error('Failed to export members');
+            toast.error('Failed to export CSV');
         }
     };
 
@@ -636,20 +938,7 @@ export default function AdminDashboard() {
 
             {/* All Members Tab */}
             {activeTab === 'all-members' && (() => {
-                const filteredMembers = allMembers.filter(u =>
-                    u.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                    u.email?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                    u.phone?.includes(searchTerm) ||
-                    u.role?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                    (u.firstLoginPlatform || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-                    (u.isBlocked ? 'blocked' : 'active').includes(searchTerm.toLowerCase()) ||
-                    u.deviceInfo?.location?.city?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                    (u.deviceInfo?.location?.country ? new Intl.DisplayNames(['en'], { type: 'region' }).of(u.deviceInfo.location.country).toLowerCase() : '').includes(searchTerm.toLowerCase()) ||
-                    (u.createdAt && (() => {
-                        const d = new Date(u.createdAt);
-                        return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
-                    })().includes(searchTerm))
-                );
+                const filteredMembers = allMembers.filter(u => matchesUserSearch(u, searchTerm, true));
 
                 return (
                     <div className="bg-white rounded-xl shadow-sm border border-slate-100 overflow-hidden">
@@ -660,19 +949,19 @@ export default function AdminDashboard() {
                                     {searchTerm ? `${filteredMembers.length} found` : `${allMembers.length} total`}
                                 </span>
                             </div>
-                            <div className="flex items-center gap-4 flex-1 max-w-md">
-                                <div className="relative flex-1">
+                            <div className="flex items-center gap-4 flex-1 max-w-xl justify-end">
+                                <div className="relative flex-1 max-w-md">
                                     <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
                                     <input
                                         type="text"
-                                        placeholder="Search by name, email, phone, platform..."
+                                        placeholder="Search name, phone, DOB/month (Jan, Feb...), OS..."
                                         value={searchTerm}
                                         onChange={(e) => setSearchTerm(e.target.value)}
                                         className="w-full pl-10 pr-4 py-2 bg-white border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500/50 transition-all"
                                     />
                                 </div>
                                 <button
-                                    onClick={handleExportUsers}
+                                    onClick={() => handleExportUsers(filteredMembers, 'all_members')}
                                     className="flex items-center gap-2 bg-indigo-600 text-white px-4 py-2 rounded-lg text-sm font-semibold hover:bg-indigo-700 transition shadow-sm whitespace-nowrap"
                                 >
                                     <FileDown size={18} />
@@ -717,24 +1006,14 @@ export default function AdminDashboard() {
                                             )}
                                         </td>
                                         <td className="p-4">
-                                            {(u.firstLoginPlatform || 'Website') === 'APP' ? (
-                                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-sm" title="First Login: Mobile App">
-                                                    <Smartphone size={13} className="text-emerald-600" />
-                                                    <span>APP</span>
-                                                </span>
-                                            ) : (
-                                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-sky-50 text-sky-700 border border-sky-200 shadow-sm" title="First Login: Website">
-                                                    <Globe size={13} className="text-sky-600" />
-                                                    <span>Website</span>
-                                                </span>
-                                            )}
+                                            <PlatformAndOsCell user={u} />
                                         </td>
                                         <td className="p-4 text-slate-500 font-medium">
                                             {(() => {
                                                 const loc = u.deviceInfo?.location;
                                                 if (!loc) return <span className="text-slate-300">-</span>;
                                                 if (loc.ip === '127.0.0.1') return 'Local';
-                                                const countryName = loc.country ? new Intl.DisplayNames(['en'], { type: 'region' }).of(loc.country) : '';
+                                                const countryName = formatCountryName(loc.country);
                                                 return [loc.city, countryName].filter(Boolean).join(', ') || loc.ip || '-';
                                             })()}
                                         </td>
@@ -792,18 +1071,7 @@ export default function AdminDashboard() {
             })()}
 
             {activeTab === 'users' && (() => {
-                const filteredPlatformUsers = userList.filter(u =>
-                    u.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                    u.email?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                    u.phone?.includes(searchTerm) ||
-                    (u.firstLoginPlatform || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-                    u.deviceInfo?.location?.city?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                    (u.deviceInfo?.location?.country ? new Intl.DisplayNames(['en'], { type: 'region' }).of(u.deviceInfo.location.country).toLowerCase() : '').includes(searchTerm.toLowerCase()) ||
-                    (u.createdAt && (() => {
-                        const d = new Date(u.createdAt);
-                        return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
-                    })().includes(searchTerm))
-                );
+                const filteredPlatformUsers = userList.filter(u => matchesUserSearch(u, searchTerm, false));
 
                 return (
                     <div className="bg-white rounded-xl shadow-sm border border-slate-100 overflow-hidden">
@@ -814,15 +1082,25 @@ export default function AdminDashboard() {
                                     {searchTerm ? `${filteredPlatformUsers.length} found` : `${userList.length} total`}
                                 </span>
                             </div>
-                            <div className="relative flex-1 max-w-md">
-                                <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
-                                <input
-                                    type="text"
-                                    placeholder="Search users by name, phone, platform, city..."
-                                    value={searchTerm}
-                                    onChange={(e) => setSearchTerm(e.target.value)}
-                                    className="w-full pl-10 pr-4 py-2 bg-white border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500/50 transition-all"
-                                />
+                            <div className="flex items-center gap-3 flex-1 max-w-xl justify-end">
+                                <div className="relative flex-1 max-w-md">
+                                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
+                                    <input
+                                        type="text"
+                                        placeholder="Search name, phone, DOB/month (Jan, Feb...), OS..."
+                                        value={searchTerm}
+                                        onChange={(e) => setSearchTerm(e.target.value)}
+                                        className="w-full pl-10 pr-4 py-2 bg-white border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500/50 transition-all"
+                                    />
+                                </div>
+                                <button
+                                    onClick={() => handleExportUsers(filteredPlatformUsers, 'platform_users')}
+                                    className="flex items-center gap-2 bg-indigo-600 text-white px-4 py-2 rounded-xl text-sm font-semibold hover:bg-indigo-700 transition shadow-sm whitespace-nowrap"
+                                    title="Download CSV of filtered results with birth & device details"
+                                >
+                                    <FileDown size={18} />
+                                    Download CSV
+                                </button>
                             </div>
                         </div>
                         <table className="w-full text-left text-sm">
@@ -838,17 +1116,31 @@ export default function AdminDashboard() {
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-100">
-                                {filteredPlatformUsers.length > 0 ? filteredPlatformUsers.map(u => (
+                                {filteredPlatformUsers.length > 0 ? filteredPlatformUsers.map(u => {
+                                    const dobLabel = formatBirthDateDisplay(u.birthDetails?.date || u.birthDetails?.dob);
+                                    return (
                                     <tr key={u._id} onClick={() => router.push(`/admin/users/details?username=${u.username || u._id}`)} className="hover:bg-slate-50/50 transition cursor-pointer group">
-                                        <td className="p-4 font-medium text-slate-700 group-hover:text-blue-600 transition-colors flex items-center gap-3">
-                                            <div className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center overflow-hidden border border-slate-200">
-                                                {u.profileImage ? (
-                                                    <img src={u.profileImage} alt="" className="w-full h-full object-cover" />
-                                                ) : (
-                                                    <span className="text-xs font-bold text-slate-400">{u.name?.charAt(0)}</span>
-                                                )}
+                                        <td className="p-4 font-medium text-slate-700 group-hover:text-blue-600 transition-colors">
+                                            <div className="flex items-center gap-3">
+                                                <div className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center overflow-hidden border border-slate-200 flex-shrink-0">
+                                                    <UserAvatar
+                                                        src={u.profileImage}
+                                                        name={u.name}
+                                                        alt=""
+                                                        className="w-full h-full object-cover"
+                                                        fallbackClassName="w-full h-full flex items-center justify-center text-xs font-bold text-slate-500 bg-slate-100"
+                                                        iconSize={14}
+                                                    />
+                                                </div>
+                                                <div>
+                                                    <div>{u.name}</div>
+                                                    {dobLabel && (
+                                                        <div className="text-[11px] font-medium text-indigo-500 mt-0.5">
+                                                            DOB: {dobLabel}
+                                                        </div>
+                                                    )}
+                                                </div>
                                             </div>
-                                            {u.name}
                                         </td>
                                         <td className="p-4 text-slate-500">
                                             {u.email || (
@@ -864,17 +1156,7 @@ export default function AdminDashboard() {
                                             )}
                                         </td>
                                         <td className="p-4">
-                                            {(u.firstLoginPlatform || 'Website') === 'APP' ? (
-                                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-sm" title="First Login: Mobile App">
-                                                    <Smartphone size={13} className="text-emerald-600" />
-                                                    <span>APP</span>
-                                                </span>
-                                            ) : (
-                                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-sky-50 text-sky-700 border border-sky-200 shadow-sm" title="First Login: Website">
-                                                    <Globe size={13} className="text-sky-600" />
-                                                    <span>Website</span>
-                                                </span>
-                                            )}
+                                            <PlatformAndOsCell user={u} />
                                         </td>
                                         <td className="p-4 text-slate-400">
                                             {(() => {
@@ -908,13 +1190,14 @@ export default function AdminDashboard() {
                                                 </label>
                                             </div>
                                             {u.role !== 'admin' && (
-                                                <button onClick={() => handleDeleteUser(u._id)} className="text-red-500 hover:bg-red-50 px-3 py-1.5 rounded transition">
+                                                <button onClick={(e) => { e.stopPropagation(); handleDeleteUser(u._id); }} className="text-red-500 hover:bg-red-50 px-3 py-1.5 rounded transition">
                                                     <LogOut size={16} />
                                                 </button>
                                             )}
                                         </td>
                                     </tr>
-                                )) : (
+                                    );
+                                }) : (
                                     <tr>
                                         <td colSpan="7" className="p-8 text-center text-slate-400">
                                             {searchTerm ? `No users found matching "${searchTerm}" (0 results)` : 'No users found'}
@@ -1282,7 +1565,7 @@ export default function AdminDashboard() {
                                                 </div>
                                             </div>
                                             {/* Status Dot */}
-                                            <div className={`absolute bottom-0 right-0 w-3 h-3 border-2 border-white rounded-full z-10 ${a.isOnline ? 'bg-green-500' : 'bg-slate-300'}`}></div>
+                                            <div className={`absolute bottom-0 right-0 w-3 h-3 border-2 border-white rounded-full z-10 ${(a.isChatOnline || a.isVoiceOnline || a.isVideoOnline) ? 'bg-green-500' : 'bg-slate-300'}`}></div>
                                         </div>
                                         <div className="flex items-center gap-1 text-[10px] font-bold text-slate-500">
                                             <div className="flex text-yellow-500">
