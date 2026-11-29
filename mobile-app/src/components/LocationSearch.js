@@ -1,27 +1,91 @@
 "use client";
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { MapPin, Search, Loader2 } from 'lucide-react';
 import api from '../lib/api';
 
-export default function LocationSearch({ onLocationSelect, placeholder = "Search City...", darkMode = true, showIcon = true, showLeftIcon = false, defaultValue = "", restrictCountry = null, variant = "default" }) {
+export default function LocationSearch({ onLocationSelect, placeholder = "Search City...", darkMode = true, showIcon = true, showLeftIcon = false, defaultValue = "", restrictCountry = null, variant = "default", inputClassName = "" }) {
     const [query, setQuery] = useState(defaultValue);
     const [suggestions, setSuggestions] = useState([]);
     const [searching, setSearching] = useState(false);
     const [loadingSuggestions, setLoadingSuggestions] = useState(false);
     const [error, setError] = useState('');
     const [showDropdown, setShowDropdown] = useState(false);
+    const [mounted, setMounted] = useState(false);
+    const [dropdownStyle, setDropdownStyle] = useState(null);
     const wrapperRef = useRef(null);
+    const dropdownRef = useRef(null);
 
     useEffect(() => {
-        // Close dropdown when clicking outside
+        setMounted(true);
+    }, []);
+
+    const updateDropdownPosition = useCallback(() => {
+        if (!wrapperRef.current) return;
+        const rect = wrapperRef.current.getBoundingClientRect();
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const horizontalMargin = 12;
+
+        const minWidth = Math.min(260, vw - horizontalMargin * 2);
+        const width = Math.min(Math.max(rect.width, minWidth), vw - horizontalMargin * 2);
+
+        let left = rect.left;
+        if (left + width > vw - horizontalMargin) {
+            left = Math.max(horizontalMargin, vw - horizontalMargin - width);
+        }
+        if (left < horizontalMargin) {
+            left = horizontalMargin;
+        }
+
+        const gap = variant === "underline" ? 10 : 6;
+        const spaceBelow = vh - rect.bottom - gap - 12;
+        const spaceAbove = rect.top - gap - 12;
+        const openUpward = spaceBelow < 150 && spaceAbove > spaceBelow;
+        const maxHeight = openUpward
+            ? Math.min(240, Math.max(110, spaceAbove))
+            : Math.min(240, Math.max(110, spaceBelow));
+
+        setDropdownStyle({
+            position: 'fixed',
+            left: `${left}px`,
+            width: `${width}px`,
+            maxHeight: `${maxHeight}px`,
+            ...(openUpward
+                ? { bottom: `${vh - rect.top + gap}px`, top: 'auto' }
+                : { top: `${rect.bottom + gap}px`, bottom: 'auto' }),
+        });
+    }, [variant]);
+
+    useEffect(() => {
+        if (!showDropdown || suggestions.length === 0) return;
+        updateDropdownPosition();
+
+        const handleReposition = () => updateDropdownPosition();
+        window.addEventListener('resize', handleReposition);
+        window.addEventListener('scroll', handleReposition, true);
+        return () => {
+            window.removeEventListener('resize', handleReposition);
+            window.removeEventListener('scroll', handleReposition, true);
+        };
+    }, [showDropdown, suggestions.length, updateDropdownPosition]);
+
+    useEffect(() => {
+        // Close dropdown when clicking/tapping outside both input wrapper and portaled list
         function handleClickOutside(event) {
-            if (wrapperRef.current && !wrapperRef.current.contains(event.target)) {
+            const inWrapper = wrapperRef.current && wrapperRef.current.contains(event.target);
+            const inDropdown = dropdownRef.current && dropdownRef.current.contains(event.target);
+            if (!inWrapper && !inDropdown) {
                 setShowDropdown(false);
             }
         }
         document.addEventListener("mousedown", handleClickOutside);
-        return () => document.removeEventListener("mousedown", handleClickOutside);
+        document.addEventListener("touchstart", handleClickOutside, { passive: true });
+        return () => {
+            document.removeEventListener("mousedown", handleClickOutside);
+            document.removeEventListener("touchstart", handleClickOutside);
+        };
     }, []);
 
     // Sync query when defaultValue changes
@@ -166,15 +230,20 @@ export default function LocationSearch({ onLocationSelect, placeholder = "Search
     // Adjusted for mobile app's dark theme by default
     const inputBaseHeader = variant === "underline" 
         ? `w-full ${showIcon ? 'pr-8' : 'pr-0'} py-1 bg-transparent text-white placeholder:text-white/20 focus:outline-none transition-colors text-[13px]`
+        : variant === "compact"
+        ? `w-full ${showIcon ? 'pr-9' : 'pr-3'} h-[40px] py-2 bg-white/[0.05] border border-white/10 rounded-xl focus:ring-2 focus:ring-electric-violet/20 text-white text-xs font-bold placeholder-slate-500 focus:outline-none transition-all duration-300`
         : darkMode
         ? `w-full ${showIcon ? 'pr-12' : 'pr-3'} py-3.5 bg-white/5 border border-white/10 rounded-2xl focus:ring-2 focus:ring-electric-violet/20 text-white placeholder-slate-500 focus:outline-none transition-all duration-300 backdrop-blur-sm`
         : `w-full ${showIcon ? 'pr-12' : 'pr-3'} py-3.5 bg-slate-50 border border-slate-200 rounded-2xl focus:ring-4 focus:ring-solar-gold/10 focus:bg-white focus:border-solar-gold outline-none transition-all font-bold text-[#0E1A2B] placeholder-slate-400 shadow-sm`;
 
-    const inputClasses = `${inputBaseHeader} ${showLeftIcon ? (variant === 'underline' ? 'pl-8' : 'pl-11') : 'pl-0'}`;
+    const leftPad = showLeftIcon
+        ? (variant === 'underline' ? 'pl-8' : variant === 'compact' ? 'pl-9' : 'pl-11')
+        : (variant === 'underline' ? 'pl-0' : variant === 'compact' ? 'pl-3' : 'pl-4');
+    const inputClasses = `${inputBaseHeader} ${leftPad} ${inputClassName}`.trim();
 
     const dropdownClasses = darkMode
-        ? "absolute top-full left-0 z-[200] w-full min-w-[260px] bg-slate-900/95 border border-white/15 mt-1.5 rounded-2xl shadow-[0_12px_40px_rgba(0,0,0,0.85)] max-h-60 overflow-y-auto backdrop-blur-2xl p-1.5 divide-y divide-white/[0.05]"
-        : "absolute top-full left-0 z-[200] w-full min-w-[260px] bg-white border border-slate-200 mt-1.5 rounded-2xl shadow-2xl shadow-solar-gold/10 max-h-80 overflow-y-auto overflow-x-hidden p-1.5 divide-y divide-slate-100";
+        ? "fixed z-[9999] bg-[#0b1024] border border-white/15 rounded-2xl shadow-[0_16px_48px_rgba(0,0,0,0.92)] overflow-y-auto overflow-x-hidden p-1.5 divide-y divide-white/[0.06]"
+        : "fixed z-[9999] bg-white border border-slate-200 rounded-2xl shadow-2xl shadow-solar-gold/10 overflow-y-auto overflow-x-hidden p-1.5 divide-y divide-slate-100";
 
     const itemClasses = darkMode
         ? "px-3.5 py-2.5 hover:bg-white/10 active:bg-white/15 cursor-pointer text-xs font-semibold text-slate-200 hover:text-white transition-colors rounded-xl flex items-center gap-2.5"
@@ -204,7 +273,7 @@ export default function LocationSearch({ onLocationSelect, placeholder = "Search
                     }}
                     onFocus={(e) => e.target.select()}
                     placeholder={placeholder}
-                    className={`${inputClasses} min-w-0 font-medium`}
+                    className={`${inputClasses} min-w-0 ${variant === 'compact' ? '' : 'font-medium'}`}
                 />
                 {showIcon && (
                     <button
@@ -214,19 +283,24 @@ export default function LocationSearch({ onLocationSelect, placeholder = "Search
                         className={buttonClasses}
                     >
                         {searching || loadingSuggestions ? (
-                            <Loader2 size={17} className="animate-spin text-purple-400" />
+                            <Loader2 size={variant === 'compact' ? 15 : 17} className="animate-spin text-purple-400" />
                         ) : (
-                            <Search size={17} />
+                            <Search size={variant === 'compact' ? 15 : 17} />
                         )}
                     </button>
                 )}
             </div>
 
-            {showDropdown && suggestions.length > 0 && (
-                <ul className={dropdownClasses}>
+            {mounted && showDropdown && suggestions.length > 0 && dropdownStyle && createPortal(
+                <ul
+                    ref={dropdownRef}
+                    style={dropdownStyle}
+                    className={dropdownClasses}
+                >
                     {suggestions.map((place) => (
                         <li
                             key={place.place_id || place.description}
+                            onMouseDown={(e) => e.preventDefault()}
                             onClick={() => handleSelectLocation(place.description, place.place_id)}
                             className={itemClasses}
                         >
@@ -234,7 +308,8 @@ export default function LocationSearch({ onLocationSelect, placeholder = "Search
                             <span className="truncate">{place.description}</span>
                         </li>
                     ))}
-                </ul>
+                </ul>,
+                document.body
             )}
 
             {error && (

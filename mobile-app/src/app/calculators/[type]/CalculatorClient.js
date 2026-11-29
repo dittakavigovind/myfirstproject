@@ -1659,7 +1659,7 @@ export default function CalculatorClient({ type: propType }) {
                                     type="date"
                                     value={muhuratDate}
                                     onChange={(e) => setMuhuratDate(e.target.value)}
-                                    className="w-full px-3 py-2.5 rounded-xl bg-white/[0.05] border border-white/10 text-white text-xs font-bold [color-scheme:dark]"
+                                    className="w-full h-[40px] px-3 py-2 rounded-xl bg-white/[0.05] border border-white/10 text-white text-xs font-bold [color-scheme:dark]"
                                 />
                             </div>
                             <div className="space-y-1">
@@ -1668,6 +1668,7 @@ export default function CalculatorClient({ type: propType }) {
                                     defaultValue={muhuratLocation.place}
                                     onLocationSelect={handleMuhuratLocationSelect}
                                     placeholder="Search City..."
+                                    variant="compact"
                                 />
                             </div>
                         </div>

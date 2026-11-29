@@ -207,6 +207,7 @@ export default function KundliFormPage() {
                                 onLocationSelect={handleLocationSelect}
                                 defaultValue={formData.place}
                                 placeholder="City of birth"
+                                inputClassName="h-[42px] !py-2.5 text-xs"
                             />
                         </div>
                     </div>
