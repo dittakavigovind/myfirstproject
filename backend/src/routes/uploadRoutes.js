@@ -81,16 +81,20 @@ const uploadMiddleware = (req, res, next) => {
                     let newFilename = req.file.filename.replace(ext, '.webp');
                     const newPath = path.join(uploadDir, newFilename);
 
+                    const isPalmUpload = req.query?.purpose === 'palm';
+                    const maxDim = isPalmUpload ? 2000 : 1400;
+                    const webpQuality = isPalmUpload ? 88 : 70;
+
                     // Convert everything to webp by default for better performance
                     await sharp(filePath)
                         .rotate() // Auto-rotate based on EXIF orientation
                         .resize({
-                            width: 1400,
-                            height: 1400,
+                            width: maxDim,
+                            height: maxDim,
                             fit: 'inside',
                             withoutEnlargement: true
                         })
-                        .webp({ quality: 70, effort: 6 })
+                        .webp({ quality: webpQuality, effort: 6 })
                         .toFile(newPath);
 
                     // If extension changed, delete original and update req.file

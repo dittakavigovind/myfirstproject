@@ -80,6 +80,12 @@ const sessionSchema = new mongoose.Schema({
     recordingUrl: {
         type: String // To store final recording path
     },
+    palmImages: [{
+        url: { type: String, required: true },
+        hand: { type: String, enum: ['left', 'right', 'other'], default: 'other' },
+        uploadedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+        uploadedAt: { type: Date, default: Date.now }
+    }],
     disconnectHistory: [{
         role: { type: String, enum: ['user', 'astrologer'] },
         disconnectedAt: Date,

@@ -608,7 +608,7 @@ exports.getSessionMetadata = async (req, res) => {
         const session = await Session.findOne({ roomId })
             .populate({
                 path: 'astrologerId',
-                select: 'displayName image charges isOnline isChatOnline isVoiceOnline isVideoOnline isBusy features'
+                select: 'displayName image skills charges isOnline isChatOnline isVoiceOnline isVideoOnline isBusy features'
             })
             .populate({
                 path: 'userId',
@@ -635,7 +635,7 @@ exports.getSessionMessages = async (req, res) => {
         const session = await Session.findOne({ roomId })
             .populate({
                 path: 'astrologerId',
-                select: 'displayName image charges isOnline isChatOnline isVoiceOnline isVideoOnline isBusy features'
+                select: 'displayName image skills charges isOnline isChatOnline isVoiceOnline isVideoOnline isBusy features'
             })
             .populate({
                 path: 'userId',
@@ -1145,6 +1145,139 @@ exports.startSessionApi = async (req, res) => {
         return res.status(200).json({ success: true, session: updatedSession });
     } catch (err) {
         console.error('Start Session API Error:', err);
+        return res.status(500).json({ success: false, message: 'Server Error' });
+    }
+};
+
+/**
+ * Verify that the authenticated user is a participant (seeker or assigned astrologer) or admin.
+ */
+async function verifySessionParticipant(session, user) {
+    if (!session || !user) return false;
+    const adminRoles = ['admin', 'manager', 'super_admin', 'support_admin', 'finance_admin'];
+    if (adminRoles.includes(user.role)) return true;
+    if (session.userId && session.userId.toString() === user._id.toString()) return true;
+    if (user.role === 'astrologer') {
+        const astro = await Astrologer.findOne({ userId: user._id }).select('_id');
+        if (astro && session.astrologerId && session.astrologerId.toString() === astro._id.toString()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// @desc Get palm images attached to a session
+// @route GET /api/chat/session/:roomId/palm-images
+exports.getSessionPalmImages = async (req, res) => {
+    try {
+        const { roomId } = req.params;
+        const session = await Session.findOne({ roomId }).select('roomId userId astrologerId palmImages');
+        if (!session) {
+            return res.status(404).json({ success: false, message: 'Session not found' });
+        }
+
+        const isAllowed = await verifySessionParticipant(session, req.user);
+        if (!isAllowed) {
+            return res.status(403).json({ success: false, message: 'Not authorized for this session' });
+        }
+
+        return res.status(200).json({
+            success: true,
+            palmImages: session.palmImages || []
+        });
+    } catch (err) {
+        console.error('Get Session Palm Images Error:', err);
+        return res.status(500).json({ success: false, message: 'Server Error' });
+    }
+};
+
+// @desc Attach a palm image to an active/initiated session and notify participants in real-time
+// @route POST /api/chat/session/:roomId/palm-image
+exports.uploadSessionPalmImage = async (req, res) => {
+    try {
+        const { roomId } = req.params;
+        const { url, hand } = req.body || {};
+
+        if (!url || typeof url !== 'string' || !url.trim()) {
+            return res.status(400).json({ success: false, message: 'Image url is required' });
+        }
+
+        const normalizedHand = ['left', 'right', 'other'].includes(hand) ? hand : 'other';
+
+        const session = await Session.findOne({ roomId });
+        if (!session) {
+            return res.status(404).json({ success: false, message: 'Session not found' });
+        }
+
+        const isAllowed = await verifySessionParticipant(session, req.user);
+        if (!isAllowed) {
+            return res.status(403).json({ success: false, message: 'Not authorized for this session' });
+        }
+
+        if (['completed', 'terminated', 'failed', 'missed', 'declined'].includes(session.status)) {
+            return res.status(400).json({ success: false, message: 'Cannot upload palm image to an ended session' });
+        }
+
+        const entry = {
+            url: url.trim(),
+            hand: normalizedHand,
+            uploadedBy: req.user._id,
+            uploadedAt: new Date()
+        };
+
+        if (!Array.isArray(session.palmImages)) {
+            session.palmImages = [];
+        }
+        session.palmImages.push(entry);
+        await session.save();
+
+        const serializedImages = session.palmImages.map(img => ({
+            _id: img._id ? img._id.toString() : undefined,
+            url: img.url,
+            hand: img.hand,
+            uploadedAt: img.uploadedAt ? new Date(img.uploadedAt).getTime() : Date.now()
+        }));
+
+        // Best-effort Firestore sync (for chat sessions)
+        try {
+            require('../config/firebase');
+            const { getApps } = require('firebase-admin/app');
+            const { getFirestore } = require('firebase-admin/firestore');
+            if (getApps().length > 0) {
+                await getFirestore().collection('chat_sessions').doc(roomId).set({
+                    palmImages: serializedImages,
+                    updatedAt: Date.now()
+                }, { merge: true });
+            }
+        } catch (fsErr) {
+            console.error('[PalmUpload] Firestore sync error (non-fatal):', fsErr.message);
+        }
+
+        // Real-time Socket.IO notification to room + astrologer channel
+        try {
+            const io = req.app.get('io');
+            if (io) {
+                const payload = {
+                    roomId,
+                    palmImages: session.palmImages,
+                    latest: session.palmImages[session.palmImages.length - 1],
+                    uploadedByRole: req.user.role
+                };
+                io.to(roomId).emit('palm_images_updated', payload);
+                if (session.astrologerId) {
+                    io.to(`astro_${session.astrologerId}`).emit('palm_images_updated', payload);
+                }
+            }
+        } catch (sockErr) {
+            console.error('[PalmUpload] Socket emit error (non-fatal):', sockErr.message);
+        }
+
+        return res.status(200).json({
+            success: true,
+            palmImages: session.palmImages
+        });
+    } catch (err) {
+        console.error('Upload Session Palm Image Error:', err);
         return res.status(500).json({ success: false, message: 'Server Error' });
     }
 };

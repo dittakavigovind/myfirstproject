@@ -5,12 +5,13 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import { useSocket } from "@/context/SocketContext";
 import api from "@/lib/api";
-import { Phone, PhoneOff, Mic, MicOff, Volume2, VolumeX, Loader2, Sparkles, AlertCircle, UserRound, Grid } from "lucide-react";
+import { Phone, PhoneOff, Mic, MicOff, Volume2, VolumeX, Loader2, Sparkles, AlertCircle, UserRound, Grid, Hand } from "lucide-react";
 import toast from "react-hot-toast";
 import { AudioToggle } from '@anuradev/capacitor-audio-toggle';
 import { BackgroundMode } from '@anuradev/capacitor-background-mode';
 import AIInsightsPanel from "@/components/AIInsightsPanel";
 import UserKundliModal from "../../chat/room/UserKundliModal";
+import PalmSessionModal from "@/components/PalmSessionModal";
 import { maskUserName } from "@/utils/maskUtils";
 import { getImageUrl } from "@/lib/utils";
 
@@ -50,6 +51,9 @@ export default function CallRoomClient({ globalRoomId, onMinimize, onCallEnded }
     const [callData, setCallData] = useState(null); // astrologer or user details
     const [showAIInsights, setShowAIInsights] = useState(false);
     const [showKundli, setShowKundli] = useState(false);
+    const [palmImages, setPalmImages] = useState([]);
+    const [showPalmModal, setShowPalmModal] = useState(false);
+    const [hasUnreadPalm, setHasUnreadPalm] = useState(false);
 
     const clientRef = useRef(null);
     const localAudioTrackRef = useRef(null);
@@ -105,6 +109,9 @@ export default function CallRoomClient({ globalRoomId, onMinimize, onCallEnded }
             const { data } = await api.get(`/chat/session/${roomId}/messages`);
             if (data.success && data.session) {
                 setCallData(data.session);
+                if (Array.isArray(data.session.palmImages)) {
+                    setPalmImages(data.session.palmImages);
+                }
 
                 if (data.session.status === 'active' && data.session.startTime) {
                     const start = new Date(data.session.startTime).getTime();
@@ -538,11 +545,22 @@ export default function CallRoomClient({ globalRoomId, onMinimize, onCallEnded }
             }
         };
 
+        const handlePalmImagesUpdated = (data) => {
+            if (data?.roomId === roomId && Array.isArray(data.palmImages)) {
+                setPalmImages(data.palmImages);
+                if (userRole === 'astrologer') {
+                    setHasUnreadPalm(true);
+                    toast.success("Seeker uploaded a palm photo! Tap the Palm icon to view.", { id: 'palm_uploaded_toast' });
+                }
+            }
+        };
+
         socket.on("session_ended", handleSessionEnded);
         socket.on("session_started", handleSessionStarted);
         socket.on("session_restored", handleSessionRestored);
         socket.on("timer_update", handleTimerUpdate);
         socket.on("low_balance_warning", handleLowBalanceWarning);
+        socket.on("palm_images_updated", handlePalmImagesUpdated);
 
         return () => {
             socket.off('connect', joinRoom);
@@ -554,6 +572,7 @@ export default function CallRoomClient({ globalRoomId, onMinimize, onCallEnded }
             socket.off("session_restored", handleSessionRestored);
             socket.off("timer_update", handleTimerUpdate);
             socket.off("low_balance_warning", handleLowBalanceWarning);
+            socket.off("palm_images_updated", handlePalmImagesUpdated);
         };
     }, [socket, roomId, userId, userRole]);
 
@@ -668,6 +687,9 @@ export default function CallRoomClient({ globalRoomId, onMinimize, onCallEnded }
 
     const partner = user?.role === 'astrologer' ? callData?.userId : callData?.astrologerId;
     const partnerImage = getImageUrl(partner?.image || partner?.profileImage, partner?.gender);
+    const isPalmistrySession = Boolean(
+        callData?.astrologerId?.skills?.some(s => String(s).toLowerCase().includes('palm')) || palmImages.length > 0
+    );
 
     return (
         <div className="fixed inset-0 bg-[#050716] flex flex-col z-[100] text-white overflow-hidden">
@@ -705,6 +727,20 @@ export default function CallRoomClient({ globalRoomId, onMinimize, onCallEnded }
                 {/* Astrologer Tools */}
                 {user?.role === 'astrologer' && (
                     <div className="flex gap-2 pointer-events-auto">
+                        {isPalmistrySession && (
+                            <button
+                                onClick={() => { setShowPalmModal(true); setHasUnreadPalm(false); }}
+                                className="relative bg-amber-500/20 border border-amber-400/40 text-amber-300 w-10 h-10 rounded-[16px] flex items-center justify-center backdrop-blur-2xl shadow-lg active:scale-90 transition-all"
+                                title="View Palm Photos"
+                            >
+                                <Hand size={18} />
+                                {palmImages.length > 0 && (
+                                    <span className={`absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full text-[9px] font-black flex items-center justify-center ${hasUnreadPalm ? 'bg-emerald-400 text-slate-950 animate-bounce' : 'bg-amber-400 text-slate-950'}`}>
+                                        {palmImages.length}
+                                    </span>
+                                )}
+                            </button>
+                        )}
                         <button
                             onClick={() => setShowKundli(true)}
                             className="bg-electric-violet/20 border border-electric-violet/40 text-electric-violet w-10 h-10 rounded-[16px] flex items-center justify-center backdrop-blur-2xl shadow-lg active:scale-90 transition-all"
@@ -777,6 +813,22 @@ export default function CallRoomClient({ globalRoomId, onMinimize, onCallEnded }
 
             {/* Apple Liquid Glass Controls Capsule */}
             <div className="pb-safe px-6 pb-8 relative z-20">
+                {user?.role !== 'astrologer' && isPalmistrySession && !isReadOnly && (
+                    <div className="flex justify-center mb-3">
+                        <button
+                            type="button"
+                            onClick={() => setShowPalmModal(true)}
+                            className="px-4 py-2 rounded-full bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 text-xs font-black tracking-wide flex items-center gap-2 backdrop-blur-2xl shadow-lg active:scale-95 transition-all"
+                        >
+                            <Hand size={16} className="text-amber-300" />
+                            <span>
+                                {palmImages.length > 0
+                                    ? `Palm Photos (${palmImages.length}) • Add More`
+                                    : "Share Palm Photo"}
+                            </span>
+                        </button>
+                    </div>
+                )}
                 <div className="max-w-md mx-auto p-4 rounded-[36px] bg-[#090d24]/90 backdrop-blur-3xl border border-white/10 shadow-[0_12px_48px_rgba(0,0,0,0.6)]">
                     <div className="flex items-center justify-around">
 
@@ -826,6 +878,15 @@ export default function CallRoomClient({ globalRoomId, onMinimize, onCallEnded }
                     chatUser={callData?.userId}
                 />
             )}
+            <PalmSessionModal
+                isOpen={showPalmModal}
+                onClose={() => setShowPalmModal(false)}
+                roomId={roomId}
+                userRole={user?.role}
+                palmImages={palmImages}
+                onPalmImagesChange={setPalmImages}
+                isReadOnly={isReadOnly}
+            />
         </div>
     );
 }

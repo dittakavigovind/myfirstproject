@@ -7,7 +7,7 @@ import {
     MoreVertical, Info, AlertCircle, X,
     Calendar, User, Shield, Sparkles, Grid,
     Check, CheckCheck, Paperclip, Star,
-    MessageSquare, Phone, Reply, Smile
+    MessageSquare, Phone, Reply, Smile, Hand
 } from "lucide-react";
 import { io } from "socket.io-client";
 import { useAuth } from "@/context/AuthContext";
@@ -16,6 +16,7 @@ import api from "@/lib/api";
 import CosmicLoader from "@/components/CosmicLoader";
 import UserKundliModal from "./UserKundliModal";
 import AIInsightsPanel from "@/components/AIInsightsPanel";
+import PalmSessionModal from "@/components/PalmSessionModal";
 import { maskUserName, containsContactInfo, getContactViolationType, containsAbusiveLanguage } from "@/utils/maskUtils";
 import { motion, AnimatePresence } from "framer-motion";
 import { Capacitor } from "@capacitor/core";
@@ -73,6 +74,9 @@ export default function ChatRoomClient() {
     const [chatUser, setChatUser] = useState(null);
     const [showKundli, setShowKundli] = useState(false);
     const [showAIInsights, setShowAIInsights] = useState(false);
+    const [palmImages, setPalmImages] = useState([]);
+    const [showPalmModal, setShowPalmModal] = useState(false);
+    const [hasUnreadPalm, setHasUnreadPalm] = useState(false);
     const [selectedImage, setSelectedImage] = useState(null);
     const [loading, setLoading] = useState(true);
     const [showLeavePrompt, setShowLeavePrompt] = useState(false);
@@ -299,6 +303,9 @@ export default function ChatRoomClient() {
                     const rawAstro = data.session.astrologerId || data.session.astrologer;
                     setAstrologer(rawAstro);
                     setChatUser(data.session.userId);
+                    if (Array.isArray(data.session.palmImages)) {
+                        setPalmImages(data.session.palmImages);
+                    }
 
                     const astroId = rawAstro?._id || rawAstro?.id;
                     if (astroId && typeof astroId === 'string') {
@@ -479,6 +486,10 @@ export default function ChatRoomClient() {
                 } else {
                     setIsAstroTyping(false);
                 }
+
+                if (Array.isArray(data.palmImages)) {
+                    setPalmImages(data.palmImages);
+                }
             }
         }, (error) => {
             console.error("Firebase room snapshot error:", error);
@@ -627,12 +638,23 @@ export default function ChatRoomClient() {
                 isReadOnlyRef.current = true;
             };
 
+            const handlePalmImagesUpdated = (data) => {
+                if (data?.roomId === roomId && Array.isArray(data.palmImages)) {
+                    setPalmImages(data.palmImages);
+                    if (user?.role === 'astrologer') {
+                        setHasUnreadPalm(true);
+                        toast.success("Seeker uploaded a palm photo! Tap the Palm icon to view.", { id: 'palm_uploaded_toast' });
+                    }
+                }
+            };
+
             socket.on("session_started", handleSessionStarted);
             socket.on("session_restored", handleSessionRestored);
             socket.on("timer_update", handleTimerUpdate);
             socket.on("session_ended", handleSessionEnded);
             socket.on("session_declined", handleSessionEnded);
             socket.on("session_read_only", handleSessionReadOnly);
+            socket.on("palm_images_updated", handlePalmImagesUpdated);
 
             return () => {
                 socket.off("connect", joinRoom);
@@ -642,6 +664,7 @@ export default function ChatRoomClient() {
                 socket.off("session_ended", handleSessionEnded);
                 socket.off("session_declined", handleSessionEnded);
                 socket.off("session_read_only", handleSessionReadOnly);
+                socket.off("palm_images_updated", handlePalmImagesUpdated);
             };
         }
     }, [user, authLoading, roomId, socket]);
@@ -957,6 +980,28 @@ export default function ChatRoomClient() {
     if (loading || authLoading) return <CosmicLoader message="Opening the cosmic portal..." />;
 
     const partner = user?.role === 'astrologer' ? chatUser : astrologer;
+    const isPalmistrySession = Boolean(
+        astrologer?.skills?.some(s => String(s).toLowerCase().includes('palm')) || palmImages.length > 0
+    );
+
+    const handlePalmUploaded = async ({ url, hand }) => {
+        if (!firebaseReady || !roomId || isReadOnly) return;
+        try {
+            const handLabel = hand === 'left' ? 'Left Palm' : hand === 'right' ? 'Right Palm' : 'Palm Photo';
+            const messagesRef = collection(db, 'chat_sessions', roomId, 'messages');
+            await addDoc(messagesRef, {
+                content: `🖐️ Shared ${handLabel}`,
+                mediaUrl: getImageUrl(url),
+                mediaType: 'image/webp',
+                senderId: user?.astrologerId || user?._id || user?.id,
+                senderModel: user?.role === 'astrologer' ? 'Astrologer' : 'User',
+                status: 'sent',
+                createdAt: Date.now()
+            });
+        } catch (err) {
+            console.error("Error posting palm message to chat:", err);
+        }
+    };
 
     
 
@@ -1331,6 +1376,20 @@ export default function ChatRoomClient() {
                 <div className="flex items-center gap-1.5 shrink-0">
                     {user?.role === 'astrologer' && chatUser && (
                         <>
+                            {isPalmistrySession && (
+                                <button
+                                    onClick={() => { setShowPalmModal(true); setHasUnreadPalm(false); }}
+                                    className="relative text-amber-300 bg-amber-500/15 p-2 rounded-lg border border-amber-400/35 flex items-center justify-center active:scale-95 transition-transform shadow-sm"
+                                    title="View Palm Photos"
+                                >
+                                    <Hand size={18} />
+                                    {palmImages.length > 0 && (
+                                        <span className={`absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full text-[9px] font-black flex items-center justify-center ${hasUnreadPalm ? 'bg-emerald-400 text-slate-950 animate-bounce' : 'bg-amber-400 text-slate-950'}`}>
+                                            {palmImages.length}
+                                        </span>
+                                    )}
+                                </button>
+                            )}
                             <button onClick={() => setShowAIInsights(true)} className="text-electric-violet bg-electric-violet/10 p-2 rounded-lg border border-electric-violet/30 flex items-center justify-center active:scale-95 transition-transform shadow-sm">
                                 <Sparkles size={18} />
                             </button>
@@ -1875,6 +1934,19 @@ export default function ChatRoomClient() {
                                 >
                                     <Paperclip size={20} />
                                 </button>
+                                {user?.role !== 'astrologer' && isPalmistrySession && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowPalmModal(true)}
+                                        className="relative p-2 text-amber-300 hover:text-amber-200 transition-colors"
+                                        title="Share Palm Photo"
+                                    >
+                                        <Hand size={20} />
+                                        {palmImages.length > 0 && (
+                                            <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-emerald-400" />
+                                        )}
+                                    </button>
+                                )}
                                 <button
                                     type="button"
                                     onClick={() => setShowEmojiPicker(prev => !prev)}
@@ -1938,6 +2010,18 @@ export default function ChatRoomClient() {
                 chatUser={chatUser} 
                 onShareChart={handleShareChart}
                 isLive={sessionActive}
+            />
+
+            {/* Palmistry Photo Upload & Inspector Modal */}
+            <PalmSessionModal
+                isOpen={showPalmModal}
+                onClose={() => setShowPalmModal(false)}
+                roomId={roomId}
+                userRole={user?.role}
+                palmImages={palmImages}
+                onPalmImagesChange={setPalmImages}
+                onPalmUploaded={handlePalmUploaded}
+                isReadOnly={isReadOnly}
             />
 
             {/* AI Insights Modal */}
