@@ -1,9 +1,52 @@
 const AstroService = require('../astrology/AstroService');
 const User = require('../models/User');
 const Astrologer = require('../models/Astrologer');
+const SiteSettings = require('../models/SiteSettings');
 const { geocodePlace, searchPlaces } = require('../utils/geocoder');
 const seoController = require('./seoController');
 const { triggerDeployment } = require('../services/deploymentService');
+
+const DEFAULT_ASTROLOGER_SKILLS = [
+    'Vedic', 'Tarot', 'Numerology', 'Vastu', 'Palmistry', 'KP Astrology',
+    'Nadi', 'Prashna', 'Face Reading', 'Lal Kitab', 'Psychic', 'Reiki',
+    'Crystal Healing', 'Feng Shui', 'Kundli Matching', 'Muhurat', 'Gemology',
+    'Western Astrology', 'Ashtakavarga', 'Medical Astrology'
+];
+
+const DEFAULT_ASTROLOGER_LANGUAGES = [
+    'English', 'Hindi', 'Telugu', 'Tamil', 'Kannada', 'Malayalam',
+    'Marathi', 'Gujarati', 'Bengali', 'Punjabi', 'Odia', 'Urdu',
+    'Sanskrit', 'Assamese', 'Bhojpuri', 'Rajasthani'
+];
+
+const mergeUniqueOptions = (...lists) => {
+    const map = new Map();
+    for (const list of lists) {
+        if (!Array.isArray(list)) continue;
+        for (const item of list) {
+            const trimmed = typeof item === 'string' ? item.trim() : '';
+            if (!trimmed) continue;
+            const key = trimmed.toLowerCase();
+            if (!map.has(key)) {
+                map.set(key, trimmed);
+            }
+        }
+    }
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
+};
+
+const fetchMergedAstrologerOptions = async () => {
+    const [settings, distinctSkills, distinctLanguages] = await Promise.all([
+        SiteSettings.findOne().select('astrologerSkills astrologerLanguages').lean(),
+        Astrologer.distinct('skills'),
+        Astrologer.distinct('languages')
+    ]);
+
+    return {
+        skills: mergeUniqueOptions(DEFAULT_ASTROLOGER_SKILLS, settings?.astrologerSkills, distinctSkills),
+        languages: mergeUniqueOptions(DEFAULT_ASTROLOGER_LANGUAGES, settings?.astrologerLanguages, distinctLanguages)
+    };
+};
 
 const hasActiveService = (astro) => Boolean(astro?.isChatOnline || astro?.isVoiceOnline || astro?.isVideoOnline);
 
@@ -1397,4 +1440,72 @@ exports.incrementWarning = async (req, res) => {
         res.status(500).json({ success: false, message: 'Server Error' });
     }
 };
+
+/**
+ * Get Available Astrologer Skills & Languages Options
+ * GET /api/astro/options
+ */
+exports.getAstrologerOptions = async (req, res) => {
+    try {
+        const options = await fetchMergedAstrologerOptions();
+        res.json({ success: true, ...options });
+    } catch (error) {
+        console.error('Get Astrologer Options Error:', error);
+        res.status(500).json({ success: false, message: 'Server Error' });
+    }
+};
+
+/**
+ * Add a New Astrologer Skill or Language Option
+ * POST /api/astro/options
+ */
+exports.addAstrologerOption = async (req, res) => {
+    try {
+        const { type, value } = req.body;
+        if (!['skill', 'language'].includes(type)) {
+            return res.status(400).json({ success: false, message: "Type must be 'skill' or 'language'" });
+        }
+
+        const trimmedValue = typeof value === 'string' ? value.trim() : '';
+        if (!trimmedValue) {
+            return res.status(400).json({ success: false, message: 'Option value is required' });
+        }
+
+        const currentOptions = await fetchMergedAstrologerOptions();
+        const existingList = type === 'skill' ? currentOptions.skills : currentOptions.languages;
+        const existingMatch = existingList.find(item => item.toLowerCase() === trimmedValue.toLowerCase());
+
+        if (existingMatch) {
+            return res.json({
+                success: true,
+                value: existingMatch,
+                ...currentOptions
+            });
+        }
+
+        let settings = await SiteSettings.findOne();
+        if (!settings) {
+            settings = new SiteSettings();
+        }
+
+        const field = type === 'skill' ? 'astrologerSkills' : 'astrologerLanguages';
+        if (!Array.isArray(settings[field])) {
+            settings[field] = [];
+        }
+        settings[field].push(trimmedValue);
+        settings.updatedBy = req.user._id;
+        await settings.save();
+
+        const updatedOptions = await fetchMergedAstrologerOptions();
+        res.status(201).json({
+            success: true,
+            value: trimmedValue,
+            ...updatedOptions
+        });
+    } catch (error) {
+        console.error('Add Astrologer Option Error:', error);
+        res.status(500).json({ success: false, message: 'Server Error' });
+    }
+};
+
 

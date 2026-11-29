@@ -27,6 +27,7 @@ import FAQPageManager from '../../components/admin/FAQPageManager';
 import ExploreServicesSettings from '../../components/admin/ExploreServicesSettings';
 import HeroCarouselSettings from '../../components/admin/HeroCarouselSettings';
 import GalleryManagerModal from '../../components/admin/GalleryManagerModal';
+import MultiSelectAddDropdown from '../../components/common/MultiSelectAddDropdown';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 
 const MONTH_SHORT_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -1887,13 +1888,93 @@ const InteractionDetailModal = ({ isOpen, onClose, data, loading, title, filters
     );
 };
 
+const DEFAULT_SKILL_OPTIONS = [
+    'Vedic', 'Tarot', 'Numerology', 'Vastu', 'Palmistry', 'KP Astrology',
+    'Nadi', 'Prashna', 'Face Reading', 'Lal Kitab', 'Psychic', 'Reiki',
+    'Crystal Healing', 'Feng Shui', 'Kundli Matching', 'Muhurat', 'Gemology',
+    'Western Astrology', 'Ashtakavarga', 'Medical Astrology'
+];
+
+const DEFAULT_LANGUAGE_OPTIONS = [
+    'English', 'Hindi', 'Telugu', 'Tamil', 'Kannada', 'Malayalam',
+    'Marathi', 'Gujarati', 'Bengali', 'Punjabi', 'Odia', 'Urdu',
+    'Sanskrit', 'Assamese', 'Bhojpuri', 'Rajasthani'
+];
+
+const mergeUniqueStrings = (...lists) => {
+    const map = new Map();
+    for (const list of lists) {
+        if (!Array.isArray(list)) continue;
+        for (const item of list) {
+            const trimmed = typeof item === 'string' ? item.trim() : '';
+            if (!trimmed) continue;
+            const key = trimmed.toLowerCase();
+            if (!map.has(key)) {
+                map.set(key, trimmed);
+            }
+        }
+    }
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
+};
+
 function AddAstrologerForm({ onSuccess, initialData, allMembers = [], astroList = [] }) {
     const [galleryModalOpen, setGalleryModalOpen] = useState(false);
     const [formData, setFormData] = useState({
         userId: '', phone: '',
-        displayName: '', bio: '', image: '', skills: '', languages: '', location: '', rating: '4.5', experienceYears: '5', gender: '',
+        displayName: '', bio: '', image: '', skills: [], languages: [], location: '', rating: '4.5', experienceYears: '5', gender: '',
         chatCharge: '15', callCharge: '15', videoCharge: '15', badgeText: ''
     });
+
+    const [skillOptions, setSkillOptions] = useState(() =>
+        mergeUniqueStrings(DEFAULT_SKILL_OPTIONS, astroList.flatMap(a => a.skills || []))
+    );
+    const [languageOptions, setLanguageOptions] = useState(() =>
+        mergeUniqueStrings(DEFAULT_LANGUAGE_OPTIONS, astroList.flatMap(a => a.languages || []))
+    );
+
+    useEffect(() => {
+        let active = true;
+        const fetchOptions = async () => {
+            try {
+                const res = await API.get('/astro/options');
+                if (active && res.data?.success) {
+                    setSkillOptions(prev => mergeUniqueStrings(prev, res.data.skills));
+                    setLanguageOptions(prev => mergeUniqueStrings(prev, res.data.languages));
+                }
+            } catch (err) {
+                console.error('Failed to fetch skills/languages options', err);
+            }
+        };
+        fetchOptions();
+        return () => { active = false; };
+    }, []);
+
+    const handleAddDropdownOption = async (type, value) => {
+        const trimmed = (value || '').trim();
+        if (!trimmed) return '';
+        try {
+            const res = await API.post('/astro/options', { type, value: trimmed });
+            if (res.data?.success) {
+                if (Array.isArray(res.data.skills)) {
+                    setSkillOptions(prev => mergeUniqueStrings(prev, res.data.skills));
+                }
+                if (Array.isArray(res.data.languages)) {
+                    setLanguageOptions(prev => mergeUniqueStrings(prev, res.data.languages));
+                }
+                toast.success(`${type === 'skill' ? 'Skill' : 'Language'} "${res.data.value || trimmed}" added`);
+                return res.data.value || trimmed;
+            }
+        } catch (err) {
+            console.error(`Failed to add ${type}`, err);
+            toast.error(err.response?.data?.message || `Failed to save ${type} permanently, added for this profile`);
+        }
+        if (type === 'skill') {
+            setSkillOptions(prev => mergeUniqueStrings(prev, [trimmed]));
+        } else {
+            setLanguageOptions(prev => mergeUniqueStrings(prev, [trimmed]));
+        }
+        return trimmed;
+    };
 
     const [countryIso, setCountryIso] = useState('in');
     const [showCountryDropdown, setShowCountryDropdown] = useState(false);
@@ -1936,8 +2017,12 @@ function AddAstrologerForm({ onSuccess, initialData, allMembers = [], astroList 
                 displayName: initialData.displayName || '',
                 bio: initialData.bio || '',
                 image: initialData.image || '',
-                skills: initialData.skills ? initialData.skills.join(', ') : '',
-                languages: initialData.languages ? initialData.languages.join(', ') : '',
+                skills: Array.isArray(initialData.skills)
+                    ? initialData.skills.map(s => s.trim()).filter(Boolean)
+                    : (typeof initialData.skills === 'string' ? initialData.skills.split(',').map(s => s.trim()).filter(Boolean) : []),
+                languages: Array.isArray(initialData.languages)
+                    ? initialData.languages.map(l => l.trim()).filter(Boolean)
+                    : (typeof initialData.languages === 'string' ? initialData.languages.split(',').map(l => l.trim()).filter(Boolean) : []),
                 location: initialData.location || '',
                 rating: initialData.rating || '4.5',
                 experienceYears: initialData.experienceYears || '5',
@@ -2004,6 +2089,17 @@ function AddAstrologerForm({ onSuccess, initialData, allMembers = [], astroList 
             return;
         }
 
+        if (!formData.skills || formData.skills.length === 0) {
+            alert('Please select at least one skill');
+            setLoading(false);
+            return;
+        }
+        if (!formData.languages || formData.languages.length === 0) {
+            alert('Please select at least one language');
+            setLoading(false);
+            return;
+        }
+
         try {
             const payload = {
                 ...(!initialData && {
@@ -2013,8 +2109,8 @@ function AddAstrologerForm({ onSuccess, initialData, allMembers = [], astroList 
                 displayName: formData.displayName,
                 image: formData.image,
                 bio: formData.bio,
-                skills: formData.skills.split(',').map(s => s.trim()),
-                languages: formData.languages.split(',').map(s => s.trim()),
+                skills: formData.skills.map(s => s.trim()).filter(Boolean),
+                languages: formData.languages.map(l => l.trim()).filter(Boolean),
                 location: formData.location,
                 rating: parseFloat(formData.rating),
                 experienceYears: parseInt(formData.experienceYears),
@@ -2215,8 +2311,26 @@ function AddAstrologerForm({ onSuccess, initialData, allMembers = [], astroList 
                 </div>
 
                 {/* Row 3: Skills & Languages */}
-                <InputGroup label="Skills (Comma separate)" name="skills" value={formData.skills} placeholder="Vedic, Tarot, Numerology..." onChange={handleChange} required />
-                <InputGroup label="Languages (Comma separate)" name="languages" value={formData.languages} placeholder="Hindi, English, Telugu..." onChange={handleChange} required />
+                <MultiSelectAddDropdown
+                    label="Skills"
+                    required
+                    options={skillOptions}
+                    selected={formData.skills}
+                    onChange={(nextSkills) => setFormData(prev => ({ ...prev, skills: nextSkills }))}
+                    onAddOption={(val) => handleAddDropdownOption('skill', val)}
+                    placeholder="Select skills..."
+                    addPlaceholder="Add new skill..."
+                />
+                <MultiSelectAddDropdown
+                    label="Languages"
+                    required
+                    options={languageOptions}
+                    selected={formData.languages}
+                    onChange={(nextLanguages) => setFormData(prev => ({ ...prev, languages: nextLanguages }))}
+                    onAddOption={(val) => handleAddDropdownOption('language', val)}
+                    placeholder="Select languages..."
+                    addPlaceholder="Add new language..."
+                />
 
                 {/* Row 4: Location & Badge Text */}
                 <div className="w-full">

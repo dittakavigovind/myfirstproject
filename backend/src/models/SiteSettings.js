@@ -186,6 +186,14 @@ const siteSettingsSchema = new mongoose.Schema({
         type: Boolean,
         default: false
     },
+    astrologerSkills: [{
+        type: String,
+        trim: true
+    }],
+    astrologerLanguages: [{
+        type: String,
+        trim: true
+    }],
     updatedBy: {
         type: mongoose.Schema.Types.ObjectId,
         ref: 'User'

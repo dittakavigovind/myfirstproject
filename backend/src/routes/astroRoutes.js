@@ -12,6 +12,8 @@ router.post('/dosha', optionalProtect, astroController.getDoshaAnalysis);
 router.post('/yogini-dasha', optionalProtect, astroController.getYoginiDasha);
 router.post('/arudha-lagna', optionalProtect, astroController.getArudhaLagna);
 router.get('/check-display-name', protect, authorize('admin', 'manager'), astroController.checkDisplayName);
+router.get('/options', astroController.getAstrologerOptions);
+router.post('/options', protect, authorize('admin', 'manager'), astroController.addAstrologerOption);
 router.get('/astrologers', astroController.getAstrologers);
 router.get('/me', protect, astroController.getCurrentAstrologer);
 router.put('/me', protect, astroController.updateCurrentAstrologer);
