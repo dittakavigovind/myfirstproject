@@ -1,6 +1,6 @@
 {
   "name": "mobile-app",
-  "version": "1.2.24",
+  "version": "1.2.25",
   "private": true,
   "scripts": {
     "dev": "next dev -H 0.0.0.0",
@@ -60,6 +60,6 @@
     "brace-expansion": "^5.0.8",
     "fast-xml-parser": "^5.12.0",
     "sharp": "^0.35.3",
-    "websocket-driver": "^0.8.1"
+    "websocket-driver": "^0.8.2"
   }
 }
