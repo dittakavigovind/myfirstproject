@@ -7,6 +7,7 @@ import Link from 'next/link';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Smartphone, ArrowRight, Timer, X } from 'lucide-react';
 import CosmicLoader from './CosmicLoader';
+import { COUNTRY_CODES, normalizePhoneInput } from '../lib/phoneUtils';
 
 const OtpTimer = ({ onResend }) => {
     const [timeLeft, setTimeLeft] = useState(30);
@@ -67,19 +68,7 @@ export default function LoginPromptModal() {
         return () => document.removeEventListener('mousedown', handleClickOutside);
     }, []);
 
-    const countryCodes = [
-        { code: '+91', iso: 'in', minLength: 10, maxLength: 10 },
-        { code: '+1', iso: 'us', minLength: 10, maxLength: 10 },
-        { code: '+1', iso: 'ca', minLength: 10, maxLength: 10 },
-        { code: '+44', iso: 'gb', minLength: 10, maxLength: 10 },
-        { code: '+81', iso: 'jp', minLength: 10, maxLength: 10 },
-        { code: '+61', iso: 'au', minLength: 9, maxLength: 9 },
-        { code: '+60', iso: 'my', minLength: 9, maxLength: 10 },
-        { code: '+971', iso: 'ae', minLength: 9, maxLength: 9 },
-        { code: '+65', iso: 'sg', minLength: 8, maxLength: 8 },
-    ];
-    
-    const currentCountry = countryCodes.find(c => c.iso === countryIso) || countryCodes[0];
+    const currentCountry = COUNTRY_CODES.find(c => c.iso === countryIso) || COUNTRY_CODES[0];
     const countryCode = currentCountry.code;
 
     useEffect(() => {
@@ -227,7 +216,7 @@ export default function LoginPromptModal() {
                                                         initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 5 }}
                                                         className="absolute top-full left-0 mt-1 w-[120px] max-h-[200px] overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-xl z-50 py-1"
                                                     >
-                                                        {countryCodes.map(c => (
+                                                        {COUNTRY_CODES.map(c => (
                                                             <button
                                                                 key={`${c.iso}-${c.code}`} type="button"
                                                                 onClick={() => { setCountryIso(c.iso); setShowCountryDropdown(false); }}
@@ -242,9 +231,9 @@ export default function LoginPromptModal() {
                                             </AnimatePresence>
                                         </div>
                                         <input
-                                            type="tel" required placeholder="Enter mobile number" value={formData.phone}
+                                            type="tel" name="tel" autoComplete="tel-national" inputMode="numeric" required placeholder="Enter mobile number" value={formData.phone}
                                             className="w-full bg-slate-50 border border-slate-200 text-slate-900 font-bold rounded-r-xl py-2 px-4 focus:ring-2 focus:ring-green-500/10 focus:border-green-500 focus:outline-none transition-all placeholder:font-normal text-sm"
-                                            onChange={(e) => setFormData({ ...formData, phone: e.target.value.replace(/\D/g, '').slice(0, currentCountry.maxLength) })}
+                                            onChange={(e) => setFormData({ ...formData, phone: normalizePhoneInput(e.target.value, currentCountry) })}
                                         />
                                     </div>
                                 </div>
@@ -272,9 +261,9 @@ export default function LoginPromptModal() {
 
                                 <div className="flex justify-center">
                                     <input
-                                        type="text" required maxLength="6" placeholder="000000" value={formData.otp} autoFocus
+                                        type="text" name="otp" autoComplete="one-time-code" inputMode="numeric" required maxLength="6" placeholder="000000" value={formData.otp} autoFocus
                                         className="w-full text-center text-3xl font-black tracking-[0.5em] px-4 py-3 border-b-2 border-slate-200 focus:border-astro-navy focus:outline-none bg-transparent transition-all placeholder:text-slate-200"
-                                        onChange={(e) => setFormData({ ...formData, otp: e.target.value.replace(/\D/g, '') })}
+                                        onChange={(e) => setFormData({ ...formData, otp: e.target.value.replace(/\D/g, '').slice(0, 6) })}
                                     />
                                 </div>
 
