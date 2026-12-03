@@ -1,21 +1,77 @@
 const DailyBlessing = require('../models/DailyBlessing');
-const path = require('path');
-const fs = require('fs');
+const { nowInTimezone, isValidTimezone } = require('../utils/timezoneUtils');
+
+/**
+ * Enforce mutually exclusive schedule condition: either 'dayWise' (Mon-Sun) or 'dateRange' (start-end).
+ */
+const normalizeSchedulePayload = (body) => {
+    const scheduleType = body.scheduleType === 'dayWise' ? 'dayWise' : 'dateRange';
+
+    if (scheduleType === 'dayWise') {
+        const rawDays = Array.isArray(body.daysOfWeek) ? body.daysOfWeek : [];
+        const uniqueDays = [...new Set(
+            rawDays
+                .map((d) => Number(d))
+                .filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+        )];
+
+        if (uniqueDays.length === 0) {
+            return { error: 'Please select at least one day (Monday to Sunday) for Day Wise schedule' };
+        }
+
+        return {
+            scheduleType: 'dayWise',
+            daysOfWeek: uniqueDays,
+            startDate: null,
+            endDate: null
+        };
+    }
+
+    if (!body.startDate || !body.endDate) {
+        return { error: 'Start date and end date are required for Date Range schedule' };
+    }
+
+    const start = new Date(body.startDate);
+    const end = new Date(body.endDate);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+        return { error: 'Invalid start date or end date' };
+    }
+    if (start > end) {
+        return { error: 'Start date must be on or before end date' };
+    }
+
+    return {
+        scheduleType: 'dateRange',
+        startDate: start,
+        endDate: end,
+        daysOfWeek: []
+    };
+};
 
 // Public API
 exports.getTodayBlessing = async (req, res) => {
     try {
-        const today = new Date();
-        today.setHours(0, 0, 0, 0); // Start of today
-        
-        const endOfToday = new Date(today);
-        endOfToday.setHours(23, 59, 59, 999);
+        const tz = isValidTimezone(req.query.tz) ? req.query.tz : 'Asia/Kolkata';
+        const nowTz = nowInTimezone(tz);
+        const today = nowTz.clone().startOf('day').toDate();
+        const endOfToday = nowTz.clone().endOf('day').toDate();
+        const todayDayOfWeek = nowTz.day(); // 0 (Sunday) - 6 (Saturday)
+        const todayDateStr = nowTz.format('YYYY-MM-DD');
 
-        // Find the active blessing for today
+        // Find the active blessing for today (matches either Date Range OR Day Wise, never mixing conditions)
         const blessing = await DailyBlessing.findOne({
             status: 'Published',
-            startDate: { $lte: endOfToday },
-            endDate: { $gte: today }
+            $or: [
+                {
+                    scheduleType: { $ne: 'dayWise' },
+                    startDate: { $lte: endOfToday },
+                    endDate: { $gte: today }
+                },
+                {
+                    scheduleType: 'dayWise',
+                    daysOfWeek: todayDayOfWeek
+                }
+            ]
         })
         .sort({ isSpecialOccasion: -1, priority: -1, updatedAt: -1 })
         .lean();
@@ -28,14 +84,16 @@ exports.getTodayBlessing = async (req, res) => {
             });
         }
 
-        // Apply aggressive caching headers (Cache for 1 hour or until end of day)
-        res.set('Cache-Control', 'public, max-age=3600');
+        // Cache up to 1 hour, but expire at local midnight for the requested timezone
+        const secondsUntilMidnight = Math.floor((endOfToday.getTime() - nowTz.valueOf()) / 1000);
+        const cacheSeconds = Math.max(1, Math.min(3600, secondsUntilMidnight));
+        res.set('Cache-Control', `public, max-age=${cacheSeconds}`);
 
         return res.status(200).json({
             success: true,
             blessing: {
                 id: blessing._id,
-                date: today.toISOString().split('T')[0],
+                date: todayDateStr,
                 title: blessing.title,
                 greeting: blessing.greeting,
                 deityName: blessing.deityName,
@@ -55,13 +113,23 @@ exports.getTodayBlessing = async (req, res) => {
 // Admin APIs
 exports.createBlessing = async (req, res) => {
     try {
-        req.body.createdBy = req.user.id;
-        
-        if (req.body.status === 'Published') {
-            req.body.publishedAt = Date.now();
+        const normalizedSchedule = normalizeSchedulePayload(req.body);
+        if (normalizedSchedule.error) {
+            return res.status(400).json({ success: false, message: normalizedSchedule.error });
         }
 
-        const blessing = await DailyBlessing.create(req.body);
+        const payload = {
+            ...req.body,
+            ...normalizedSchedule,
+            createdBy: req.user.id
+        };
+        delete payload._id;
+
+        if (payload.status === 'Published') {
+            payload.publishedAt = Date.now();
+        }
+
+        const blessing = await DailyBlessing.create(payload);
         res.status(201).json({ success: true, data: blessing });
     } catch (error) {
         console.error('Error creating blessing:', error);
@@ -79,7 +147,7 @@ exports.getAdminBlessings = async (req, res) => {
         
         const blessings = await DailyBlessing.find()
             .populate('createdBy', 'name email')
-            .sort({ startDate: -1, priority: -1 })
+            .sort({ startDate: -1, priority: -1, updatedAt: -1 })
             .skip(startIndex)
             .limit(limit);
 
@@ -120,11 +188,35 @@ exports.updateBlessing = async (req, res) => {
             return res.status(404).json({ success: false, message: 'Blessing not found' });
         }
 
-        if (req.body.status === 'Published' && blessing.status !== 'Published') {
-            req.body.publishedAt = Date.now();
+        const updatePayload = { ...req.body };
+        delete updatePayload._id;
+        delete updatePayload.createdBy;
+
+        const hasScheduleUpdate =
+            updatePayload.scheduleType !== undefined ||
+            updatePayload.daysOfWeek !== undefined ||
+            updatePayload.startDate !== undefined ||
+            updatePayload.endDate !== undefined;
+
+        if (hasScheduleUpdate) {
+            const mergedSchedule = {
+                scheduleType: updatePayload.scheduleType ?? blessing.scheduleType ?? 'dateRange',
+                daysOfWeek: updatePayload.daysOfWeek ?? blessing.daysOfWeek,
+                startDate: updatePayload.startDate !== undefined ? updatePayload.startDate : blessing.startDate,
+                endDate: updatePayload.endDate !== undefined ? updatePayload.endDate : blessing.endDate
+            };
+            const normalizedSchedule = normalizeSchedulePayload(mergedSchedule);
+            if (normalizedSchedule.error) {
+                return res.status(400).json({ success: false, message: normalizedSchedule.error });
+            }
+            Object.assign(updatePayload, normalizedSchedule);
         }
 
-        blessing = await DailyBlessing.findByIdAndUpdate(req.params.id, req.body, {
+        if (updatePayload.status === 'Published' && blessing.status !== 'Published') {
+            updatePayload.publishedAt = Date.now();
+        }
+
+        blessing = await DailyBlessing.findByIdAndUpdate(req.params.id, updatePayload, {
             new: true,
             runValidators: true
         });

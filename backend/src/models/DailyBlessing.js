@@ -38,14 +38,28 @@ const dailyBlessingSchema = new mongoose.Schema({
         type: String,
         required: [true, 'Share Image URL is required']
     },
+    scheduleType: {
+        type: String,
+        enum: ['dateRange', 'dayWise'],
+        default: 'dateRange',
+        index: true
+    },
+    daysOfWeek: {
+        type: [{
+            type: Number,
+            min: 0,
+            max: 6
+        }],
+        default: []
+    },
     startDate: {
         type: Date,
-        required: [true, 'Start date is required'],
+        default: null,
         index: true
     },
     endDate: {
         type: Date,
-        required: [true, 'End date is required'],
+        default: null,
         index: true
     },
     priority: {
@@ -77,7 +91,8 @@ const dailyBlessingSchema = new mongoose.Schema({
     timestamps: true
 });
 
-// Create compound index for querying active blessing efficiently
+// Create compound indexes for querying active blessings efficiently
 dailyBlessingSchema.index({ status: 1, startDate: 1, endDate: 1, isSpecialOccasion: -1, priority: -1 });
+dailyBlessingSchema.index({ status: 1, scheduleType: 1, daysOfWeek: 1, isSpecialOccasion: -1, priority: -1 });
 
 module.exports = mongoose.model('DailyBlessing', dailyBlessingSchema);

@@ -30,7 +30,15 @@ export default function DailyBlessingWrapper() {
                 const isTestMode = window.location.search.includes('test_blessing=1');
 
                 if (lastShownDate !== today || isTestMode) {
+                    let userTz = '';
+                    try {
+                        userTz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+                    } catch (e) {
+                        userTz = '';
+                    }
+
                     const response = await api.get('/daily-blessing/today', {
+                        params: userTz ? { tz: userTz } : undefined,
                         headers: { 'X-Silent-Error': 'true' },
                         silent: true
                     });
