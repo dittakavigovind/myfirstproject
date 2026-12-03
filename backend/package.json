@@ -27,7 +27,7 @@
     "mongoose": "^9.13.1",
     "multer": "^2.5.0",
     "node-cron": "^4.2.1",
-    "nodemailer": "^10.3.1",
+    "nodemailer": "^10.6.3",
     "openai": "^6.42.0",
     "passport": "^0.7.0",
     "passport-google-oauth20": "^2.0.0",
@@ -47,14 +47,15 @@
     "express-rate-limit": "^8.7.5",
     "uuid": "^11.1.1",
     "brace-expansion": "^5.0.8",
-    "fast-xml-parser": "^5.12.0",
+    "fast-xml-parser": "^5.12.1",
     "sharp": "^0.35.3",
     "body-parser": "1.20.9",
     "follow-redirects": "^1.16.2",
     "qs": "^6.16.1",
     "ip-address": "^10.7.4",
     "glob": "^14.0.2",
-    "minimatch": "^11.0.1",
-    "websocket-driver": "^0.8.2"
+    "minimatch": "^11.0.8",
+    "websocket-driver": "^0.8.3",
+    "@fastify/busboy": "^3.2.7"
   }
 }
