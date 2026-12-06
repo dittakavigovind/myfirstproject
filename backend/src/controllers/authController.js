@@ -6,6 +6,8 @@ const emailService = require('../services/emailService');
 const crypto = require('crypto');
 const { getDeviceInfo } = require('../utils/deviceUtils');
 
+const ADMIN_ROLES = ['admin', 'manager', 'super_admin', 'support_admin', 'finance_admin'];
+
 // Generate JWT
 const generateToken = (id, sessionVersion = 0) => {
     return jwt.sign({ id, sessionVersion }, process.env.JWT_SECRET, {
@@ -160,7 +162,9 @@ exports.loginUser = async (req, res) => {
                 user.firstLoginPlatform = clientPlatform;
                 if (!user.firstLoginAt) user.firstLoginAt = new Date();
             }
-            user.sessionVersion = (user.sessionVersion || 0) + 1;
+            if (!ADMIN_ROLES.includes(user.role)) {
+                user.sessionVersion = (user.sessionVersion || 0) + 1;
+            }
             user.lastLogin = new Date();
             user.deviceInfo = deviceInfo;
             await user.save();
@@ -294,7 +298,9 @@ exports.verifyOtp = async (req, res) => {
                 user.firstLoginPlatform = clientPlatform;
                 if (!user.firstLoginAt) user.firstLoginAt = new Date();
             }
-            user.sessionVersion = (user.sessionVersion || 0) + 1;
+            if (!ADMIN_ROLES.includes(user.role)) {
+                user.sessionVersion = (user.sessionVersion || 0) + 1;
+            }
             user.lastLogin = new Date();
             user.deviceInfo = deviceInfo;
             await user.save();
@@ -386,7 +392,9 @@ exports.verifyEmailOtp = async (req, res) => {
             user.firstLoginPlatform = clientPlatform;
             if (!user.firstLoginAt) user.firstLoginAt = new Date();
         }
-        user.sessionVersion = (user.sessionVersion || 0) + 1;
+        if (!ADMIN_ROLES.includes(user.role)) {
+            user.sessionVersion = (user.sessionVersion || 0) + 1;
+        }
         user.emailVerified = true;
         user.verificationToken = undefined;
         user.verificationTokenExpire = undefined;

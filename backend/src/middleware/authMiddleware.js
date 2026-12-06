@@ -1,6 +1,8 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 
+const ADMIN_ROLES = ['admin', 'manager', 'super_admin', 'support_admin', 'finance_admin'];
+
 const protect = async (req, res, next) => {
     let token;
 
@@ -23,7 +25,7 @@ const protect = async (req, res, next) => {
                     return res.status(401).json({ message: 'User not found' });
                 }
 
-                if (req.user.sessionVersion && decoded.sessionVersion !== req.user.sessionVersion) {
+                if (!ADMIN_ROLES.includes(req.user.role) && req.user.sessionVersion && decoded.sessionVersion !== req.user.sessionVersion) {
                     return res.status(401).json({ message: 'Session expired. You have logged in from another device.', code: 'SESSION_EXPIRED' });
                 }
 
@@ -42,8 +44,7 @@ const protect = async (req, res, next) => {
 };
 
 const admin = (req, res, next) => {
-    const adminRoles = ['admin', 'manager', 'super_admin', 'support_admin', 'finance_admin'];
-    if (req.user && adminRoles.includes(req.user.role)) {
+    if (req.user && ADMIN_ROLES.includes(req.user.role)) {
         next();
     } else {
         res.status(401).json({ message: 'Not authorized as an admin' });
@@ -73,7 +74,7 @@ const optionalProtect = async (req, res, next) => {
             // console.log("[OPT-AUTH] Token found:", token.substring(0, 10) + "...");
             const decoded = jwt.verify(token, process.env.JWT_SECRET);
             req.user = await User.findById(decoded.id).select('-password');
-            if (req.user && req.user.sessionVersion && decoded.sessionVersion !== req.user.sessionVersion) {
+            if (req.user && !ADMIN_ROLES.includes(req.user.role) && req.user.sessionVersion && decoded.sessionVersion !== req.user.sessionVersion) {
                 // Ignore the user if session is expired
                 req.user = null;
             }

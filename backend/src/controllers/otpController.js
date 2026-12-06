@@ -6,6 +6,8 @@ const axios = require('axios');
 const mongoose = require('mongoose');
 const { getDeviceInfo } = require('../utils/deviceUtils');
 
+const ADMIN_ROLES = ['admin', 'manager', 'super_admin', 'support_admin', 'finance_admin'];
+
 // Generate JWT
 const generateToken = (id, sessionVersion = 0) => {
     return jwt.sign({ id, sessionVersion }, process.env.JWT_SECRET, {
@@ -209,7 +211,9 @@ exports.verifyWhatsappOtp = async (req, res) => {
             }
         }
 
-        user.sessionVersion = (user.sessionVersion || 0) + 1;
+        if (!ADMIN_ROLES.includes(user.role)) {
+            user.sessionVersion = (user.sessionVersion || 0) + 1;
+        }
         user.lastLogin = new Date();
         user.deviceInfo = deviceInfo;
 

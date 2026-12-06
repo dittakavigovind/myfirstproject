@@ -337,6 +337,7 @@ app.use('/api/analytics', analyticsRoutes);
 app.use('/api/activity', require('./src/routes/activityRoutes'));
 app.use('/api/admin/chats', require('./src/routes/adminChatRoutes'));
 app.use('/api/admin/payouts', require('./src/routes/adminPayoutRoutes'));
+app.use('/api/mobile-admin', require('./src/routes/mobileAdminRoutes'));
 app.use('/api/admin', adminRoutes);
 app.use('/api/astrologer/payouts', require('./src/routes/astrologerPayoutRoutes'));
 app.use('/api/notifications', require('./src/routes/notificationRoutes'));
