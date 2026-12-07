@@ -3,7 +3,8 @@
 import { useState, useEffect, useCallback } from "react";
 import API from "../../../lib/api";
 import toast from "react-hot-toast";
-import { Search, RefreshCw, PlusCircle, ShieldAlert, Loader2 } from "lucide-react";
+import { Search, RefreshCw, PlusCircle, ShieldAlert, Loader2, AlertCircle } from "lucide-react";
+import { getTxFailureSummary } from "../../../lib/txFailureUtils";
 
 export default function UsersTab({ filter, setFilter, selectedUserId, clearSelectedUser, onRefreshSummary }) {
     const [users, setUsers] = useState([]);
@@ -163,6 +164,10 @@ export default function UsersTab({ filter, setFilter, selectedUserId, clearSelec
                 <div className="space-y-2.5">
                     {users.map((u) => {
                         const hasPending = u.recentTransactions?.some((t) => t.status === "pending");
+                        const latestFailed = u.recentTransactions?.find((t) => t.status === "failed");
+                        const failedBadgeText = latestFailed?.failureDetails?.reason
+                            ? `Failed: ${latestFailed.failureDetails.reason}`
+                            : "Failed Tx";
                         return (
                             <div
                                 key={u._id}
@@ -182,6 +187,11 @@ export default function UsersTab({ filter, setFilter, selectedUserId, clearSelec
                                             {hasPending && (
                                                 <span className="px-1.5 py-0.5 rounded text-[11px] bg-amber-500/20 text-amber-300">
                                                     Pending Tx
+                                                </span>
+                                            )}
+                                            {!hasPending && latestFailed && (
+                                                <span className="px-1.5 py-0.5 rounded text-[11px] bg-red-500/20 text-red-300">
+                                                    {failedBadgeText}
                                                 </span>
                                             )}
                                         </div>
@@ -266,36 +276,99 @@ export default function UsersTab({ filter, setFilter, selectedUserId, clearSelec
                                 <div className="text-xs font-semibold text-slate-300">Recent Transactions</div>
                                 <div className="space-y-2">
                                     {detailModal.transactions?.length ? (
-                                        detailModal.transactions.map((t) => (
-                                            <div
-                                                key={t._id}
-                                                className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#070b1a] border border-white/10 text-xs"
-                                            >
-                                                <div className="min-w-0">
-                                                    <div className="font-semibold text-white truncate">
-                                                        {t.type === "credit" ? "+" : "-"}₹{t.totalAmount || t.amount} •{" "}
-                                                        <span className="uppercase">{t.status}</span>
+                                        detailModal.transactions.map((t) => {
+                                            const failureSummary = getTxFailureSummary(t);
+                                            const metaParts = [
+                                                failureSummary?.source,
+                                                failureSummary?.step,
+                                                failureSummary?.reason,
+                                            ].filter(Boolean);
+
+                                            return (
+                                                <div
+                                                    key={t._id}
+                                                    className="p-2.5 rounded-xl bg-[#070b1a] border border-white/10 text-xs space-y-2"
+                                                >
+                                                    <div className="flex items-center justify-between gap-2">
+                                                        <div className="min-w-0">
+                                                            <div className="font-semibold text-white truncate flex items-center gap-1.5 flex-wrap">
+                                                                <span>
+                                                                    {t.type === "credit" ? "+" : "-"}₹{t.totalAmount || t.amount} •{" "}
+                                                                    <span className={
+                                                                        t.status === "success"
+                                                                            ? "text-emerald-400 uppercase"
+                                                                            : t.status === "pending"
+                                                                                ? "text-amber-400 uppercase"
+                                                                                : "text-red-400 uppercase"
+                                                                    }>
+                                                                        {t.status}
+                                                                    </span>
+                                                                </span>
+                                                                {t.paymentMethod && (
+                                                                    <span className="px-1.5 py-0.5 rounded bg-purple-500/15 border border-purple-500/30 text-[10px] font-bold text-purple-300 uppercase">
+                                                                        {t.paymentMethod}
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                            <div className="text-[11px] text-slate-400 truncate">
+                                                                {t.description}
+                                                            </div>
+                                                            <div className="text-[11px] text-slate-500">
+                                                                {new Date(t.createdAt).toLocaleString()}
+                                                            </div>
+                                                            {(t.paymentId || t.orderId) && (
+                                                                <div className="text-[10px] text-slate-500 font-mono truncate mt-0.5">
+                                                                    {t.paymentId ? `Pay: ${t.paymentId}` : `Order: ${t.orderId}`}
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                        {(t.status === "pending" || t.status === "failed") &&
+                                                            (t.orderId || t.paymentId) && (
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={busyAction}
+                                                                    onClick={() => handleSyncTx(t._id, detailModal.user._id)}
+                                                                    className="px-2.5 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold shrink-0 flex items-center gap-1"
+                                                                >
+                                                                    <RefreshCw className="w-3 h-3" /> Sync
+                                                                </button>
+                                                            )}
                                                     </div>
-                                                    <div className="text-[11px] text-slate-400 truncate">
-                                                        {t.description}
-                                                    </div>
-                                                    <div className="text-[11px] text-slate-500">
-                                                        {new Date(t.createdAt).toLocaleString()}
-                                                    </div>
-                                                </div>
-                                                {(t.status === "pending" || t.status === "failed") &&
-                                                    (t.orderId || t.paymentId) && (
-                                                        <button
-                                                            type="button"
-                                                            disabled={busyAction}
-                                                            onClick={() => handleSyncTx(t._id, detailModal.user._id)}
-                                                            className="px-2.5 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold shrink-0 flex items-center gap-1"
+
+                                                    {failureSummary && (
+                                                        <div
+                                                            className={`rounded-lg border px-2.5 py-2 space-y-1 text-[11px] ${
+                                                                failureSummary.tone === "amber"
+                                                                    ? "bg-amber-500/10 border-amber-500/25 text-amber-200"
+                                                                    : failureSummary.tone === "slate"
+                                                                        ? "bg-slate-800/70 border-slate-700 text-slate-300"
+                                                                        : "bg-red-500/10 border-red-500/25 text-red-200"
+                                                            }`}
                                                         >
-                                                            <RefreshCw className="w-3 h-3" /> Sync
-                                                        </button>
+                                                            <div className="flex items-center justify-between gap-2 font-semibold">
+                                                                <span className="flex items-center gap-1">
+                                                                    <AlertCircle className="w-3 h-3 shrink-0" />
+                                                                    {failureSummary.headline}
+                                                                </span>
+                                                                {failureSummary.code && (
+                                                                    <span className="text-[10px] font-mono opacity-80">
+                                                                        {failureSummary.code}
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                            {metaParts.length > 0 && (
+                                                                <div className="text-[10px] font-mono opacity-90 break-all">
+                                                                    {metaParts.join(" · ")}
+                                                                </div>
+                                                            )}
+                                                            <div className="text-[11px] opacity-85 leading-snug">
+                                                                {failureSummary.message}
+                                                            </div>
+                                                        </div>
                                                     )}
-                                            </div>
-                                        ))
+                                                </div>
+                                            );
+                                        })
                                     ) : (
                                         <div className="text-xs text-slate-500">No transactions yet.</div>
                                     )}

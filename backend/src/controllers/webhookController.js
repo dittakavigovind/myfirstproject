@@ -2,6 +2,7 @@ const BillingService = require('../services/BillingService');
 const WalletService = require('../services/walletService');
 const Transaction = require('../models/Transaction');
 const crypto = require('crypto');
+const { extractRazorpayFailureDetails } = require('../utils/razorpayUtils');
 
 /**
  * Agora NCS Webhook Handler
@@ -95,6 +96,7 @@ exports.handleRazorpayWebhook = async (req, res) => {
                     transaction.paymentMethod = method;
                 }
                 transaction.description = 'Wallet Recharge via Hook';
+                transaction.failureDetails = undefined;
                 await transaction.save();
 
                 await User.findByIdAndUpdate(
@@ -106,10 +108,24 @@ exports.handleRazorpayWebhook = async (req, res) => {
             }
         } else if (event === 'payment.failed') {
             const orderId = payload.order_id;
-            await Transaction.findOneAndUpdate(
-                { orderId, status: 'pending' },
-                { status: 'failed', description: 'Payment Failed via Webhook' }
-            );
+            const transaction = await Transaction.findOne({ orderId });
+            if (transaction && transaction.status !== 'success') {
+                if (transaction.status === 'pending') {
+                    transaction.status = 'failed';
+                    transaction.description = 'Payment Failed via Webhook';
+                }
+                if (payload.id) {
+                    transaction.paymentId = payload.id;
+                }
+                if (payload.method) {
+                    transaction.paymentMethod = payload.method;
+                }
+                const failureDetails = extractRazorpayFailureDetails(payload);
+                if (failureDetails) {
+                    transaction.failureDetails = failureDetails;
+                }
+                await transaction.save();
+            }
         }
 
         res.status(200).json({ status: 'ok' });

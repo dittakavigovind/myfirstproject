@@ -11,6 +11,8 @@ import {
     Receipt
 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import TxFailurePopover from '../../../components/admin/TxFailurePopover';
+import { getRechargeAmountMeta, getTxFailureSummary } from '../../../lib/txFailureUtils';
 
 function AdminFinanceDashboardContent() {
     const { user, loading } = useAuth();
@@ -155,7 +157,7 @@ function AdminFinanceDashboardContent() {
         );
         const gst = t.gstAmount != null ? t.gstAmount : (!isManual && t.totalAmount && t.amount ? (t.totalAmount - t.amount) : 0);
         const hasGst = Boolean(!isManual && gst > 0);
-        const isOnlinePaid = Boolean(isRecharge && !isManual && (t.paymentId || t.orderId || hasGst));
+        const isOnlinePaid = Boolean(isRecharge && !isManual && t.status === 'success' && (t.paymentId || t.orderId || hasGst));
         const isSession = Boolean(
             t.referenceModel === 'Session' || 
             (t.description && (t.description.toLowerCase().includes('session') || t.description.toLowerCase().includes('chat')))
@@ -163,7 +165,7 @@ function AdminFinanceDashboardContent() {
 
         // Type filter
         if (typeFilter === 'gst_recharges') {
-            if (!hasGst) return false; // Strictly exclude manual and 0-GST recharges
+            if (t.status !== 'success' || !hasGst) return false; // Strictly exclude manual, 0-GST, and unpaid recharges
         } else if (typeFilter === 'paid_recharges') {
             if (!isOnlinePaid) return false; // Exclude manual admin grants
         } else if (typeFilter === 'recharges') {
@@ -261,7 +263,11 @@ function AdminFinanceDashboardContent() {
                 'Type',
                 'Category',
                 'Status',
-                'Description'
+                'Description',
+                'Failure Source',
+                'Failure Step',
+                'Failure Reason',
+                'Failure Details'
             ];
 
             const rows = filteredTransactions.map(t => {
@@ -269,6 +275,7 @@ function AdminFinanceDashboardContent() {
                 const isRecharge = t.referenceModel === 'Recharge' || t.referenceModel === 'WalletRecharge' || (t.description && t.description.toLowerCase().includes('recharge'));
                 const gst = !isManual && t.gstAmount != null ? t.gstAmount : (!isManual && t.totalAmount ? (t.totalAmount - t.amount) : 0);
                 const totalPaid = isManual ? 0 : (t.totalAmount != null ? t.totalAmount : (isRecharge ? (t.amount + gst) : t.amount));
+                const failureSummary = getTxFailureSummary(t);
 
                 return [
                     new Date(t.createdAt).toLocaleString(),
@@ -285,7 +292,11 @@ function AdminFinanceDashboardContent() {
                     t.type,
                     isManual ? 'ManualWallet' : (t.referenceModel || 'Other'),
                     t.status,
-                    t.description
+                    t.description,
+                    failureSummary?.source || '',
+                    failureSummary?.step || '',
+                    failureSummary?.reason || '',
+                    failureSummary?.message || ''
                 ];
             });
 
@@ -799,6 +810,8 @@ function AdminFinanceDashboardContent() {
                             const isRecharge = t.referenceModel === 'Recharge' || t.referenceModel === 'WalletRecharge' || (t.description && t.description.toLowerCase().includes('recharge'));
                             const gst = !isManual && t.gstAmount != null ? t.gstAmount : (!isManual && isRecharge && t.totalAmount ? (t.totalAmount - t.amount) : 0);
                             const totalPaid = isManual ? 0 : (t.totalAmount != null ? t.totalAmount : (isRecharge ? (t.amount + gst) : t.amount));
+                            const rechargeMeta = getRechargeAmountMeta(t.status, 'dark');
+                            const failureSummary = getTxFailureSummary(t);
 
                             return (
                                 <tr key={t._id} className="hover:bg-slate-800/40 transition-colors">
@@ -867,6 +880,25 @@ function AdminFinanceDashboardContent() {
                                         <div className="text-slate-200 font-medium text-xs break-words leading-snug">
                                             {t.description}
                                         </div>
+                                        {failureSummary && (failureSummary.reason || failureSummary.source) && (
+                                            <div className="mt-1">
+                                                <TxFailurePopover
+                                                    tx={t}
+                                                    theme="dark"
+                                                    trigger={
+                                                        <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
+                                                            failureSummary.tone === 'amber'
+                                                                ? 'bg-amber-500/10 text-amber-300 border-amber-500/25'
+                                                                : failureSummary.tone === 'slate'
+                                                                    ? 'bg-slate-800 text-slate-300 border-slate-700'
+                                                                    : 'bg-red-500/10 text-red-300 border-red-500/25'
+                                                        }`}>
+                                                            {[failureSummary.source, failureSummary.reason].filter(Boolean).join(' · ')}
+                                                        </span>
+                                                    }
+                                                />
+                                            </div>
+                                        )}
                                         <div className="flex items-center gap-1.5 flex-wrap mt-1.5">
                                             {renderPaymentMethod(t)}
                                             <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 uppercase tracking-wider font-semibold border border-slate-700/60">
@@ -894,9 +926,11 @@ function AdminFinanceDashboardContent() {
                                             </div>
                                         ) : isRecharge ? (
                                             <div>
-                                                <div className="flex items-baseline gap-1 text-emerald-400 font-black text-sm">
+                                                <div className={`flex items-baseline gap-1 font-black text-sm ${rechargeMeta.amountClass}`}>
                                                     <span>₹{Number(totalPaid).toFixed(2)}</span>
-                                                    <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Paid</span>
+                                                    <span className={`text-[9px] font-bold uppercase tracking-wider ${rechargeMeta.badgeClass}`}>
+                                                        {rechargeMeta.label}
+                                                    </span>
                                                 </div>
                                                 <div className="text-[11px] text-slate-400 font-medium mt-0.5 leading-tight">
                                                     <div>Wallet: <strong className="text-slate-200">₹{Number(t.amount).toFixed(2)}</strong></div>
@@ -923,13 +957,19 @@ function AdminFinanceDashboardContent() {
                                     {/* 5. Status & Sync Action */}
                                     <td className="p-3.5 align-top text-center">
                                         <div className="flex flex-col items-center gap-1">
-                                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
-                                                t.status === 'success' ? 'bg-green-500/20 text-green-400 border border-green-500/30' :
-                                                t.status === 'pending' ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30' :
-                                                'bg-red-500/20 text-red-400 border border-red-500/30'
-                                            }`}>
-                                                {t.status === 'failed' ? 'Cancelled' : t.status}
-                                            </span>
+                                            <TxFailurePopover
+                                                tx={t}
+                                                theme="dark"
+                                                trigger={
+                                                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
+                                                        t.status === 'success' ? 'bg-green-500/20 text-green-400 border border-green-500/30' :
+                                                        t.status === 'pending' ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30' :
+                                                        'bg-red-500/20 text-red-400 border border-red-500/30'
+                                                    }`}>
+                                                        {t.status === 'failed' ? 'Cancelled' : t.status}
+                                                    </span>
+                                                }
+                                            />
 
                                             {/* Sync with Razorpay Button for Recharges */}
                                             {(t.orderId || t.paymentId) && (

@@ -45,6 +45,14 @@ const transactionSchema = new mongoose.Schema({
         type: String,
         default: null
     },
+    failureDetails: {
+        code: { type: String, default: null },
+        source: { type: String, default: null },
+        step: { type: String, default: null },
+        reason: { type: String, default: null },
+        description: { type: String, default: null },
+        attemptCount: { type: Number, default: null }
+    },
     referenceModel: {
         type: String,
         enum: ['Consultation', 'Report', 'ECommerce', 'Recharge', 'Session', 'WalletRecharge', 'ManualWallet', 'AstrologerPayout'],

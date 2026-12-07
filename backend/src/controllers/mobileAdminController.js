@@ -612,7 +612,7 @@ exports.getMobileUsers = async (req, res) => {
         const userIds = users.map((u) => u._id);
         const recentTxs = userIds.length
             ? await Transaction.find({ user: { $in: userIds } })
-                .select('user amount totalAmount status type description orderId paymentId referenceModel createdAt')
+                .select('user amount totalAmount status type description orderId paymentId paymentMethod failureDetails referenceModel createdAt')
                 .sort({ createdAt: -1 })
                 .limit(100)
                 .lean()

@@ -136,6 +136,7 @@ exports.verifyPayment = async (req, res) => {
                 transaction.paymentMethod = paymentMethod;
             }
             transaction.description = 'Wallet Recharge - Success';
+            transaction.failureDetails = undefined;
             await transaction.save();
 
             // 4. Update User Balance
@@ -155,7 +156,18 @@ exports.verifyPayment = async (req, res) => {
             // Signature Mismatch
             await Transaction.findOneAndUpdate(
                 { orderId: razorpay_order_id },
-                { status: 'failed', description: 'Wallet Recharge - Failed (Signature Mismatch)' }
+                {
+                    status: 'failed',
+                    description: 'Wallet Recharge - Failed (Signature Mismatch)',
+                    failureDetails: {
+                        code: 'SIGNATURE_MISMATCH',
+                        source: 'internal',
+                        step: 'signature_verification',
+                        reason: 'signature_mismatch',
+                        description: 'Razorpay payment signature verification failed.',
+                        attemptCount: 1
+                    }
+                }
             );
             res.status(400).json({ success: false, message: 'Invalid signature' });
         }
@@ -168,7 +180,7 @@ exports.verifyPayment = async (req, res) => {
 
 exports.cancelPayment = async (req, res) => {
     try {
-        const { order_id } = req.body;
+        const { order_id, code, source, step, reason, description } = req.body;
 
         if (!order_id) {
             return res.status(400).json({ success: false, message: 'Order ID is required' });
@@ -186,6 +198,14 @@ exports.cancelPayment = async (req, res) => {
 
         transaction.status = 'failed';
         transaction.description = 'Wallet Recharge - Cancelled';
+        transaction.failureDetails = {
+            code: code || null,
+            source: source || 'customer',
+            step: step || 'checkout_modal',
+            reason: reason || 'user_cancelled_checkout',
+            description: description || 'Customer cancelled or closed Razorpay checkout.',
+            attemptCount: transaction.failureDetails?.attemptCount ?? null
+        };
         await transaction.save();
 
         res.status(200).json({ success: true, message: 'Payment cancelled successfully' });

@@ -9,6 +9,11 @@ const mongoose = require('mongoose');
 const { Parser } = require('json2csv');
 const ArchivedUser = require('../models/ArchivedUser');
 const { normalizeDeviceOs } = require('../utils/deviceUtils');
+const {
+    extractRazorpayFailureDetails,
+    buildRazorpayInfo,
+    hasFailureDetailsChanged
+} = require('../utils/razorpayUtils');
 
 const enrichUserDeviceFields = (u) => {
     if (!u) return u;
@@ -841,12 +846,7 @@ exports.syncTransactionStatus = async (req, res) => {
             try {
                 const payment = await razorpay.payments.fetch(transaction.paymentId);
                 if (payment) {
-                    razorpayInfo = {
-                        paymentId: payment.id,
-                        status: payment.status,
-                        method: payment.method,
-                        amount: payment.amount / 100
-                    };
+                    razorpayInfo = buildRazorpayInfo(payment);
 
                     if (payment.method && transaction.paymentMethod !== payment.method) {
                         transaction.paymentMethod = payment.method;
@@ -856,15 +856,26 @@ exports.syncTransactionStatus = async (req, res) => {
                     if (payment.status === 'captured' && transaction.status !== 'success') {
                         transaction.status = 'success';
                         transaction.description = 'Wallet Recharge - Success (Synced)';
+                        transaction.failureDetails = undefined;
                         await User.findByIdAndUpdate(
                             transaction.user._id,
                             { $inc: { walletBalance: transaction.amount + (transaction.bonusAmount || 0) } }
                         );
                         updated = true;
-                    } else if (payment.status === 'failed' && transaction.status === 'pending') {
-                        transaction.status = 'failed';
-                        transaction.description = 'Wallet Recharge - Failed (Synced)';
-                        updated = true;
+                    } else if (payment.status === 'failed') {
+                        if (transaction.status === 'pending') {
+                            transaction.status = 'failed';
+                            transaction.description = 'Wallet Recharge - Failed (Synced)';
+                            updated = true;
+                        }
+                        const details = extractRazorpayFailureDetails(
+                            payment,
+                            transaction.failureDetails?.attemptCount ?? null
+                        );
+                        if (details && hasFailureDetailsChanged(transaction.failureDetails, details)) {
+                            transaction.failureDetails = details;
+                            updated = true;
+                        }
                     }
                 }
             } catch (pErr) {
@@ -872,47 +883,87 @@ exports.syncTransactionStatus = async (req, res) => {
             }
         }
 
-        // 2. If orderId exists and (pending or missing paymentMethod)
+        // 2. If orderId exists, inspect all payment attempts on the order
         if (transaction.orderId) {
             try {
                 const orderPayments = await razorpay.orders.fetchPayments(transaction.orderId);
-                if (orderPayments && orderPayments.items && orderPayments.items.length > 0) {
-                    const capturedPayment = orderPayments.items.find(p => p.status === 'captured');
+                const items = orderPayments?.items || [];
+                if (items.length > 0) {
+                    const sortedPayments = [...items].sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
+                    const capturedPayment = sortedPayments.find(p => p.status === 'captured');
                     if (capturedPayment) {
-                        transaction.paymentId = capturedPayment.id;
-                        transaction.paymentMethod = capturedPayment.method;
-                        razorpayInfo = {
-                            paymentId: capturedPayment.id,
-                            status: capturedPayment.status,
-                            method: capturedPayment.method,
-                            amount: capturedPayment.amount / 100
-                        };
+                        if (transaction.paymentId !== capturedPayment.id) {
+                            transaction.paymentId = capturedPayment.id;
+                            updated = true;
+                        }
+                        if (capturedPayment.method && transaction.paymentMethod !== capturedPayment.method) {
+                            transaction.paymentMethod = capturedPayment.method;
+                            updated = true;
+                        }
+                        razorpayInfo = buildRazorpayInfo(capturedPayment);
 
                         if (transaction.status !== 'success') {
                             transaction.status = 'success';
                             transaction.description = 'Wallet Recharge - Success (Synced via Order)';
+                            transaction.failureDetails = undefined;
                             await User.findByIdAndUpdate(
                                 transaction.user._id,
                                 { $inc: { walletBalance: transaction.amount + (transaction.bonusAmount || 0) } }
                             );
-                        }
-                        updated = true;
-                    } else {
-                        const allFailed = orderPayments.items.every(p => p.status === 'failed');
-                        if (allFailed && transaction.status === 'pending') {
-                            transaction.status = 'failed';
-                            transaction.description = 'Wallet Recharge - Failed (All attempts failed)';
-                            const latestPayment = orderPayments.items[0];
-                            if (latestPayment?.method) transaction.paymentMethod = latestPayment.method;
+                            updated = true;
+                        } else if (transaction.failureDetails) {
+                            transaction.failureDetails = undefined;
                             updated = true;
                         }
+                    } else {
+                        const latestPayment = sortedPayments[0];
+                        razorpayInfo = buildRazorpayInfo(latestPayment);
+                        const allFailed = sortedPayments.every(p => p.status === 'failed');
+
+                        if (allFailed && (transaction.status === 'pending' || transaction.status === 'failed')) {
+                            if (transaction.status === 'pending') {
+                                transaction.status = 'failed';
+                                transaction.description = 'Wallet Recharge - Failed (All attempts failed)';
+                                updated = true;
+                            }
+                            if (latestPayment?.id && transaction.paymentId !== latestPayment.id) {
+                                transaction.paymentId = latestPayment.id;
+                                updated = true;
+                            }
+                            if (latestPayment?.method && transaction.paymentMethod !== latestPayment.method) {
+                                transaction.paymentMethod = latestPayment.method;
+                                updated = true;
+                            }
+                            const details = extractRazorpayFailureDetails(latestPayment, sortedPayments.length);
+                            if (details && hasFailureDetailsChanged(transaction.failureDetails, details)) {
+                                transaction.failureDetails = details;
+                                updated = true;
+                            }
+                        }
                     }
-                } else if (transaction.status === 'pending') {
+                } else {
                     const ageInMs = Date.now() - new Date(transaction.createdAt).getTime();
-                    if (ageInMs > 30 * 60 * 1000) {
-                        transaction.status = 'failed';
-                        transaction.description = 'Wallet Recharge - Expired (Checkout Abandoned)';
-                        updated = true;
+                    const isAbandonedPending = transaction.status === 'pending' && ageInMs > 30 * 60 * 1000;
+                    const isUnexplainedFailed = transaction.status === 'failed' && !transaction.paymentId && !transaction.failureDetails?.reason;
+
+                    if (isAbandonedPending || isUnexplainedFailed) {
+                        if (transaction.status === 'pending') {
+                            transaction.status = 'failed';
+                            transaction.description = 'Wallet Recharge - Expired (Checkout Abandoned)';
+                            updated = true;
+                        }
+                        const abandonedDetails = {
+                            code: null,
+                            source: 'customer',
+                            step: 'checkout_initiation',
+                            reason: 'checkout_abandoned',
+                            description: 'Customer closed or abandoned Razorpay checkout before attempting payment.',
+                            attemptCount: 0
+                        };
+                        if (hasFailureDetailsChanged(transaction.failureDetails, abandonedDetails)) {
+                            transaction.failureDetails = abandonedDetails;
+                            updated = true;
+                        }
                     }
                 }
             } catch (oErr) {
