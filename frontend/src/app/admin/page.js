@@ -28,6 +28,7 @@ import ExploreServicesSettings from '../../components/admin/ExploreServicesSetti
 import HeroCarouselSettings from '../../components/admin/HeroCarouselSettings';
 import GalleryManagerModal from '../../components/admin/GalleryManagerModal';
 import MultiSelectAddDropdown from '../../components/common/MultiSelectAddDropdown';
+import TablePagination, { paginateItems } from '../../components/admin/TablePagination';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 
 const MONTH_SHORT_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -356,6 +357,18 @@ export default function AdminDashboard() {
     const [selectedGalleryAstro, setSelectedGalleryAstro] = useState(null);
     const [selectedRequest, setSelectedRequest] = useState(null); // State for detailed view modal
     const [searchTerm, setSearchTerm] = useState('');
+    const [currentPage, setCurrentPage] = useState(1);
+    const [rowsPerPage, setRowsPerPage] = useState(50);
+    const tableTopRef = useRef(null);
+
+    useEffect(() => {
+        setCurrentPage(1);
+    }, [searchTerm, activeTab, rowsPerPage]);
+
+    const handlePageChange = (page) => {
+        setCurrentPage(page);
+        tableTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    };
 
     // Confirmation Modal State
     const [confirmModal, setConfirmModal] = useState({
@@ -940,9 +953,10 @@ export default function AdminDashboard() {
             {/* All Members Tab */}
             {activeTab === 'all-members' && (() => {
                 const filteredMembers = allMembers.filter(u => matchesUserSearch(u, searchTerm, true));
+                const membersPagination = paginateItems(filteredMembers, currentPage, rowsPerPage);
 
                 return (
-                    <div className="bg-white rounded-xl shadow-sm border border-slate-100 overflow-hidden">
+                    <div ref={tableTopRef} className="bg-white rounded-xl shadow-sm border border-slate-100 overflow-hidden">
                         <div className="p-4 border-b border-slate-100 flex flex-wrap justify-between items-center gap-4 bg-slate-50/50">
                             <div className="flex items-center gap-3">
                                 <h2 className="font-bold text-slate-700">All Portal Members</h2>
@@ -970,6 +984,18 @@ export default function AdminDashboard() {
                                 </button>
                             </div>
                         </div>
+                        <TablePagination
+                            currentPage={membersPagination.currentPage}
+                            totalPages={membersPagination.totalPages}
+                            totalItems={membersPagination.totalItems}
+                            startItem={membersPagination.startItem}
+                            endItem={membersPagination.endItem}
+                            pageSize={membersPagination.pageSize}
+                            onPageChange={handlePageChange}
+                            onPageSizeChange={setRowsPerPage}
+                            itemLabel="members"
+                            position="top"
+                        />
                         <table className="w-full text-left text-sm">
                             <thead className="bg-slate-50 text-slate-500 font-semibold uppercase tracking-wider text-xs border-b border-slate-100">
                                 <tr>
@@ -984,7 +1010,7 @@ export default function AdminDashboard() {
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-100">
-                                {filteredMembers.length > 0 ? filteredMembers.map(u => (
+                                {membersPagination.paginatedItems.length > 0 ? membersPagination.paginatedItems.map(u => (
                                     <tr key={u._id} onClick={() => router.push(`/admin/users/details?username=${u.username || u._id}`)} className="hover:bg-slate-50/50 transition group cursor-pointer">
                                         <td className="p-4 font-medium text-slate-700">{u.name}</td>
                                         <td className="p-4 text-slate-500">
@@ -1073,9 +1099,10 @@ export default function AdminDashboard() {
 
             {activeTab === 'users' && (() => {
                 const filteredPlatformUsers = userList.filter(u => matchesUserSearch(u, searchTerm, false));
+                const usersPagination = paginateItems(filteredPlatformUsers, currentPage, rowsPerPage);
 
                 return (
-                    <div className="bg-white rounded-xl shadow-sm border border-slate-100 overflow-hidden">
+                    <div ref={tableTopRef} className="bg-white rounded-xl shadow-sm border border-slate-100 overflow-hidden">
                         <div className="p-4 border-b border-slate-100 flex flex-wrap justify-between items-center gap-4 bg-slate-50/50">
                             <div className="flex items-center gap-3">
                                 <h2 className="font-bold text-slate-700">Platform Users</h2>
@@ -1104,6 +1131,18 @@ export default function AdminDashboard() {
                                 </button>
                             </div>
                         </div>
+                        <TablePagination
+                            currentPage={usersPagination.currentPage}
+                            totalPages={usersPagination.totalPages}
+                            totalItems={usersPagination.totalItems}
+                            startItem={usersPagination.startItem}
+                            endItem={usersPagination.endItem}
+                            pageSize={usersPagination.pageSize}
+                            onPageChange={handlePageChange}
+                            onPageSizeChange={setRowsPerPage}
+                            itemLabel="users"
+                            position="top"
+                        />
                         <table className="w-full text-left text-sm">
                             <thead className="bg-slate-50 text-slate-500 font-semibold uppercase tracking-wider text-xs border-b border-slate-100">
                                 <tr>
@@ -1117,7 +1156,7 @@ export default function AdminDashboard() {
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-100">
-                                {filteredPlatformUsers.length > 0 ? filteredPlatformUsers.map(u => {
+                                {usersPagination.paginatedItems.length > 0 ? usersPagination.paginatedItems.map(u => {
                                     const dobLabel = formatBirthDateDisplay(u.birthDetails?.date || u.birthDetails?.dob);
                                     return (
                                     <tr key={u._id} onClick={() => router.push(`/admin/users/details?username=${u.username || u._id}`)} className="hover:bg-slate-50/50 transition cursor-pointer group">
