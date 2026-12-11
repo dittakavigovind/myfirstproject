@@ -54,6 +54,8 @@
         "brace-expansion": "^5.0.8",
         "fast-xml-parser": "^5.12.1",
         "sharp": "^0.35.3",
-        "websocket-driver": "^0.8.3"
+        "websocket-driver": "^0.8.3",
+        "ws": "^8.23.2",
+        "form-data": "^4.0.7"
     }
 }
