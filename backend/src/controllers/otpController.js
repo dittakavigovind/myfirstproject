@@ -25,6 +25,14 @@ exports.sendWhatsappOtp = async (req, res) => {
             return res.status(400).json({ success: false, message: 'Mobile number is required' });
         }
 
+        // Fast-path for test numbers (matches verifyWhatsappOtp, avoids unnecessary DB/MSG91 failures)
+        const purePhone = String(mobile_number).replace(/\D/g, '');
+        const testNumbers = ['919948505111', '919491537320', '919849097924', '919032594469', '9032594469', '919999999999'];
+
+        if (testNumbers.includes(purePhone)) {
+            return res.status(200).json({ success: true, message: 'Test OTP generated (123456)' });
+        }
+
         console.log('--- [DEBUG] CHECKING RATE LIMIT ---');
         // 1. Rate Limiting Check (Simple 20 req/hour per number)
         const hourAgo = new Date(Date.now() - 60 * 60 * 1000);
@@ -62,11 +70,7 @@ exports.sendWhatsappOtp = async (req, res) => {
             throw dbErr;
         }
 
-        // 4b. Hardcoded OTP for Testing
-        const purePhone = mobile_number.replace(/\D/g, ''); // Strip all non-digits
-        const testNumbers = ['919948505111', '919491537320', '919849097924', '919032594469', '919999999999'];
-
-        if (testNumbers.includes(purePhone) || otp === '123456') {
+        if (otp === '123456') {
             return res.status(200).json({ success: true, message: 'Test OTP generated (123456)' });
         }
 

@@ -15,9 +15,21 @@ export default function DailyBlessingWrapper() {
     useEffect(() => {
         // Only run logic on the client side, wait for auth to finish loading
         if (typeof window === 'undefined' || loading) return;
-        
-        // Exclude astrologers and guests if logged in
-        if (user && (user.role === 'astrologer' || user.isGuest)) return;
+
+        // Require an authenticated non-guest, non-astrologer user
+        if (!user || user.role === 'astrologer' || user.isGuest) return;
+
+        // Wait until the user has completed their profile setup so Daily Blessing
+        // does not overlap with ProfileSetupModal and shows right after saving
+        const isProfileComplete = Boolean(
+            user.name &&
+            user.name !== 'User' &&
+            user.gender &&
+            user.birthDetails &&
+            user.birthDetails.date &&
+            user.birthDetails.time
+        );
+        if (!isProfileComplete) return;
 
         // Only trigger on the main home screen to prevent interrupting deep links or sub-pages
         if (pathname !== '/') return;

@@ -331,7 +331,16 @@ function AuthPageContent() {
             setOtp("");
             setStep(2);
         } catch (err) {
-            setError(err.response?.data?.message || "Failed to send OTP");
+            console.error("Send OTP Error:", err.response?.data || err.message);
+            const serverMsg = err.response?.data?.message;
+            const serverDetail = err.response?.data?.error;
+            if (err.code === "ECONNABORTED" || err.message === "Network Error") {
+                setError("Unable to reach server. Please check your internet connection and try again.");
+            } else if (serverMsg && serverDetail && serverMsg === "Failed to send OTP") {
+                setError(`${serverMsg}: ${serverDetail}`);
+            } else {
+                setError(serverMsg || "Failed to send OTP");
+            }
         } finally {
             setLoading(false);
         }

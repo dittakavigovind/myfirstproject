@@ -1,17 +1,15 @@
 "use client";
 
 import { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import api from '@/lib/api';
 import { motion } from 'framer-motion';
-import { User, Calendar, Clock, MapPin, Sparkles, LogOut, ChevronRight, Loader2 } from 'lucide-react';
+import { User, Calendar, Clock, LogOut, ChevronRight, Loader2 } from 'lucide-react';
 import LocationSearch from './LocationSearch';
 import toast from 'react-hot-toast';
 
 export default function ProfileSetupModal() {
     const { user, setUser, logout } = useAuth();
-    const router = useRouter();
     const [isOpen, setIsOpen] = useState(false);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
@@ -46,9 +44,23 @@ export default function ProfileSetupModal() {
             setIsOpen(needsSetup);
             
             if (needsSetup) {
+                let formattedDate = '';
+                if (user.birthDetails?.date) {
+                    const parsed = new Date(user.birthDetails.date);
+                    if (!Number.isNaN(parsed.getTime())) {
+                        formattedDate = parsed.toISOString().split('T')[0];
+                    }
+                }
                 setFormData(prev => ({
                     ...prev,
-                    name: user.name === 'User' ? '' : (user.name || '')
+                    name: user.name === 'User' ? '' : (user.name || prev.name || ''),
+                    gender: user.gender || prev.gender || '',
+                    date: formattedDate || prev.date || '',
+                    time: user.birthDetails?.time || prev.time || '',
+                    place: user.birthDetails?.place || prev.place || '',
+                    lat: user.birthDetails?.lat ?? prev.lat ?? '',
+                    lng: user.birthDetails?.lng ?? prev.lng ?? '',
+                    timezone: user.birthDetails?.timezone || prev.timezone || 5.5
                 }));
             }
         } else {
@@ -67,12 +79,15 @@ export default function ProfileSetupModal() {
         if (!formData.date) return setError('Please select your date of birth');
         if (!formData.time) return setError('Please enter your time of birth');
         if (!formData.place.trim()) return setError('Please enter your place of birth');
-        if (!formData.lat || !formData.lng) return setError('Please select a valid location from the search');
+        if (formData.lat === '' || formData.lat === null || formData.lat === undefined ||
+            formData.lng === '' || formData.lng === null || formData.lng === undefined) {
+            return setError('Please select a valid location from the search suggestions');
+        }
 
         setLoading(true);
         try {
             const updatePayload = {
-                name: formData.name,
+                name: formData.name.trim(),
                 gender: formData.gender,
                 birthDetails: {
                     date: formData.date,
@@ -88,7 +103,6 @@ export default function ProfileSetupModal() {
             if (res.data.success) {
                 setUser(res.data.user || res.data);
                 setIsOpen(false);
-                // Optionally redirect to kundli creation or just close the modal
                 toast.success('Profile completed successfully!');
             } else {
                 setError(res.data.message || 'Failed to update profile');
@@ -102,67 +116,63 @@ export default function ProfileSetupModal() {
     };
 
     return (
-        <div className="fixed inset-0 z-[999] flex items-center justify-center px-4 pt-10 pb-4">
-            <div className="absolute inset-0 bg-slate-900/90 backdrop-blur-md"></div>
+        <div className="fixed inset-0 z-[999] flex items-center justify-center px-3.5 py-4">
+            <div className="absolute inset-0 bg-slate-950/90 backdrop-blur-md"></div>
 
             <motion.div
-                initial={{ opacity: 0, scale: 0.9, y: 20 }}
+                initial={{ opacity: 0, scale: 0.95, y: 14 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
-                className="relative bg-slate-900 w-full max-w-md rounded-3xl shadow-2xl overflow-hidden border border-white/10 max-h-[90vh] flex flex-col"
+                className="relative bg-[#0b1024] w-full max-w-md rounded-2xl shadow-2xl overflow-hidden border border-white/10 max-h-[92vh] flex flex-col"
             >
                 {/* Header */}
-                <div className="bg-gradient-to-br from-electric-violet/20 via-slate-900 to-black relative p-6 text-center border-b border-white/5 shrink-0">
-                    <div className="absolute top-0 left-0 w-32 h-32 bg-electric-violet/30 rounded-full blur-3xl -translate-x-1/2 -translate-y-1/2" />
+                <div className="bg-gradient-to-br from-electric-violet/20 via-[#0b1024] to-[#050716] relative px-4 py-3.5 text-center border-b border-white/10 shrink-0">
+                    <div className="absolute top-0 left-0 w-24 h-24 bg-electric-violet/25 rounded-full blur-2xl -translate-x-1/2 -translate-y-1/2" />
                     
                     <motion.div
-                        initial={{ opacity: 0, y: -10 }}
+                        initial={{ opacity: 0, y: -6 }}
                         animate={{ opacity: 1, y: 0 }}
                         className="relative z-10"
                     >
-                        <span className="inline-block py-1 px-3 rounded-full bg-white/5 border border-white/10 text-solar-gold text-[10px] font-bold tracking-widest uppercase mb-2">
+                        <span className="inline-block py-0.5 px-2.5 rounded-full bg-white/5 border border-white/10 text-solar-gold text-[9px] font-bold tracking-widest uppercase mb-1.5">
                             ✨ Final Step
                         </span>
-                        <h2 className="text-xl font-black text-white">Complete Your Profile</h2>
-                        <p className="text-slate-400 text-xs mt-2 leading-relaxed">We need these precise details to calculate your astrological charts and predictions.</p>
+                        <h2 className="text-base font-extrabold text-white tracking-tight">Complete Your Profile</h2>
+                        <p className="text-slate-400 text-[11px] mt-0.5 leading-snug">
+                            Enter your birth details for accurate charts & predictions.
+                        </p>
                     </motion.div>
                 </div>
 
-                <div className="p-6 overflow-y-auto pb-8">
-                    {error && (
-                        <div className="bg-red-500/10 border-l-4 border-red-500 text-red-400 px-4 py-3 rounded-r-xl text-xs font-bold mb-6 flex items-center gap-2">
-                            <span>⚠️</span> {error}
-                        </div>
-                    )}
-
-                    <form onSubmit={handleSubmit} className="space-y-5">
+                <div className="px-4 py-3.5 overflow-y-auto">
+                    <form onSubmit={handleSubmit} className="space-y-3">
                         
-                        {/* Name */}
-                        <div className="space-y-1.5 pl-1">
-                            <label className="text-[10px] uppercase tracking-widest font-black text-slate-500">Full Name</label>
+                        {/* Full Name */}
+                        <div className="space-y-1">
+                            <label className="block text-[10px] uppercase tracking-wider font-bold text-slate-400 pl-0.5">Full Name</label>
                             <div className="relative">
-                                <User className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500 w-4 h-4" />
+                                <User className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 w-3.5 h-3.5 pointer-events-none" />
                                 <input
                                     type="text"
-                                    placeholder="Enter your name"
+                                    placeholder="Enter your full name"
                                     value={formData.name}
-                                    onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                                    className="w-full bg-white/5 border border-white/10 rounded-2xl py-3.5 pl-11 pr-4 text-white focus:outline-none focus:ring-2 focus:ring-electric-violet/50 font-medium placeholder:text-slate-600 transition-all text-sm"
+                                    onChange={(e) => setFormData(prev => ({ ...prev, name: e.target.value }))}
+                                    className="w-full h-9 bg-white/[0.06] border border-white/10 rounded-xl pl-9 pr-3 text-white focus:outline-none focus:ring-2 focus:ring-electric-violet/40 font-medium placeholder:text-slate-500 transition-all text-xs"
                                 />
                             </div>
                         </div>
 
                         {/* Gender */}
-                        <div className="space-y-1.5 pl-1">
-                            <label className="text-[10px] uppercase tracking-widest font-black text-slate-500">Gender</label>
-                            <div className="flex p-1 bg-white/5 rounded-2xl border border-white/10">
+                        <div className="space-y-1">
+                            <label className="block text-[10px] uppercase tracking-wider font-bold text-slate-400 pl-0.5">Gender</label>
+                            <div className="grid grid-cols-3 gap-1 p-1 bg-white/[0.06] rounded-xl border border-white/10">
                                 {['male', 'female', 'other'].map(g => (
                                     <button
                                         key={g}
                                         type="button"
-                                        onClick={() => setFormData({ ...formData, gender: g })}
-                                        className={`flex-1 py-2.5 rounded-xl text-xs font-bold capitalize transition-all ${formData.gender === g
-                                            ? 'bg-electric-violet text-white shadow-lg shadow-electric-violet/20'
-                                            : 'text-slate-500 hover:text-slate-300'
+                                        onClick={() => setFormData(prev => ({ ...prev, gender: g }))}
+                                        className={`h-7 rounded-lg text-xs font-semibold capitalize transition-all ${formData.gender === g
+                                            ? 'bg-electric-violet text-white shadow-md shadow-electric-violet/25'
+                                            : 'text-slate-400 hover:text-slate-200'
                                             }`}
                                     >
                                         {g}
@@ -171,69 +181,82 @@ export default function ProfileSetupModal() {
                             </div>
                         </div>
 
-                        {/* Date and Time Row */}
-                        <div className="grid grid-cols-2 gap-3">
-                            <div className="space-y-1.5 pl-1">
-                                <label className="text-[10px] uppercase tracking-widest font-black text-slate-500">Birth Date</label>
-                                <div className="relative">
-                                    <Calendar className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500 w-4 h-4 pointer-events-none" />
-                                    <input
-                                        type="date"
-                                        value={formData.date}
-                                        onChange={(e) => setFormData({ ...formData, date: e.target.value })}
-                                        className="w-full bg-white/5 border border-white/10 rounded-2xl py-3 pl-10 pr-3 text-white focus:outline-none focus:ring-2 focus:ring-electric-violet/50 font-medium text-xs [&::-webkit-calendar-picker-indicator]:opacity-0 [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 [&::-webkit-calendar-picker-indicator]:w-full [&::-webkit-calendar-picker-indicator]:h-full [&::-webkit-calendar-picker-indicator]:cursor-pointer"
-                                    />
-                                </div>
-                            </div>
-                            <div className="space-y-1.5 pl-1">
-                                <label className="text-[10px] uppercase tracking-widest font-black text-slate-500">Birth Time</label>
-                                <div className="relative">
-                                    <Clock className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500 w-4 h-4 pointer-events-none" />
-                                    <input
-                                        type="time"
-                                        value={formData.time}
-                                        onChange={(e) => setFormData({ ...formData, time: e.target.value })}
-                                        className="w-full bg-white/5 border border-white/10 rounded-2xl py-3 pl-10 pr-3 text-white focus:outline-none focus:ring-2 focus:ring-electric-violet/50 font-medium text-xs [&::-webkit-calendar-picker-indicator]:opacity-0 [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 [&::-webkit-calendar-picker-indicator]:w-full [&::-webkit-calendar-picker-indicator]:h-full [&::-webkit-calendar-picker-indicator]:cursor-pointer"
-                                    />
-                                </div>
+                        {/* Birth Date (Full width single line) */}
+                        <div className="space-y-1">
+                            <label className="block text-[10px] uppercase tracking-wider font-bold text-slate-400 pl-0.5">Birth Date</label>
+                            <div className="relative">
+                                <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 w-3.5 h-3.5 pointer-events-none" />
+                                <input
+                                    type="date"
+                                    value={formData.date}
+                                    onChange={(e) => setFormData(prev => ({ ...prev, date: e.target.value }))}
+                                    style={{ colorScheme: 'dark' }}
+                                    className="w-full h-9 bg-white/[0.06] border border-white/10 rounded-xl pl-9 pr-3 text-white focus:outline-none focus:ring-2 focus:ring-electric-violet/40 font-medium text-xs [&::-webkit-calendar-picker-indicator]:opacity-0 [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 [&::-webkit-calendar-picker-indicator]:w-full [&::-webkit-calendar-picker-indicator]:h-full [&::-webkit-calendar-picker-indicator]:cursor-pointer"
+                                />
                             </div>
                         </div>
 
-                        {/* Birth Place */}
-                        <div className="space-y-1.5 pl-1">
-                            <label className="text-[10px] uppercase tracking-widest font-black text-slate-500">Birth Place</label>
+                        {/* Birth Time (Full width single line) */}
+                        <div className="space-y-1">
+                            <label className="block text-[10px] uppercase tracking-wider font-bold text-slate-400 pl-0.5">Birth Time</label>
+                            <div className="relative">
+                                <Clock className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 w-3.5 h-3.5 pointer-events-none" />
+                                <input
+                                    type="time"
+                                    value={formData.time}
+                                    onChange={(e) => setFormData(prev => ({ ...prev, time: e.target.value }))}
+                                    style={{ colorScheme: 'dark' }}
+                                    className="w-full h-9 bg-white/[0.06] border border-white/10 rounded-xl pl-9 pr-3 text-white focus:outline-none focus:ring-2 focus:ring-electric-violet/40 font-medium text-xs [&::-webkit-calendar-picker-indicator]:opacity-0 [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 [&::-webkit-calendar-picker-indicator]:w-full [&::-webkit-calendar-picker-indicator]:h-full [&::-webkit-calendar-picker-indicator]:cursor-pointer"
+                                />
+                            </div>
+                        </div>
+
+                        {/* Birth Place (Full width single line with small font) */}
+                        <div className="space-y-1">
+                            <label className="block text-[10px] uppercase tracking-wider font-bold text-slate-400 pl-0.5">Birth Place</label>
                             <LocationSearch
-                                onLocationSelect={(loc) => setFormData({
-                                    ...formData,
-                                    place: loc.formattedAddress,
-                                    lat: loc.lat,
-                                    lng: loc.lng,
+                                variant="compact"
+                                showLeftIcon={true}
+                                defaultValue={formData.place}
+                                inputClassName="!h-9 !py-1.5 !text-xs !font-medium !rounded-xl !bg-white/[0.06] truncate"
+                                onLocationSelect={(loc) => setFormData(prev => ({
+                                    ...prev,
+                                    place: loc.formattedAddress || '',
+                                    lat: loc.lat ?? '',
+                                    lng: loc.lng ?? '',
                                     timezone: loc.timezone || 5.5
-                                })}
+                                }))}
                                 placeholder="Search birth city..."
                             />
                         </div>
+
+                        {error && (
+                            <div className="bg-red-500/10 border-l-2 border-red-500 text-red-300 px-3 py-2 rounded-r-lg text-[11px] font-semibold flex items-center gap-1.5">
+                                <span>⚠️</span>
+                                <span>{error}</span>
+                            </div>
+                        )}
 
                         <motion.button
                             whileTap={{ scale: 0.98 }}
                             type="submit"
                             disabled={loading}
-                            className={`w-full py-4 rounded-2xl font-black text-sm uppercase tracking-widest transition-all flex items-center justify-center gap-2 mt-2 ${loading
+                            className={`w-full h-10 rounded-xl font-bold text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 whitespace-nowrap mt-1 ${loading
                                 ? 'bg-slate-800 text-slate-500'
-                                : 'bg-gradient-to-r from-electric-violet to-cosmic-indigo text-white shadow-xl shadow-electric-violet/20 hover:from-electric-violet/90 hover:to-cosmic-indigo/90'
+                                : 'bg-gradient-to-r from-electric-violet to-cosmic-indigo text-white shadow-lg shadow-electric-violet/20 hover:from-electric-violet/90 hover:to-cosmic-indigo/90'
                                 }`}
                         >
                             {loading ? (
-                                <Loader2 className="w-5 h-5 animate-spin" />
+                                <Loader2 className="w-4 h-4 animate-spin" />
                             ) : (
-                                <>Save Profile & Continue <ChevronRight size={18} /></>
+                                <>Save Profile & Continue <ChevronRight size={15} /></>
                             )}
                         </motion.button>
                         
                         <button
                             type="button"
                             onClick={logout}
-                            className="w-full text-[10px] text-slate-400 font-bold hover:text-white transition-colors flex items-center justify-center gap-1 mt-4"
+                            className="w-full text-[11px] text-slate-400 font-semibold hover:text-white transition-colors flex items-center justify-center gap-1 pt-0.5"
                         >
                             <LogOut size={12} /> Log Out instead
                         </button>
