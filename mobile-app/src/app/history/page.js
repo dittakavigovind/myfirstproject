@@ -8,96 +8,111 @@ import { motion, AnimatePresence } from "framer-motion";
 import { useAuth } from "@/context/AuthContext";
 import { maskUserName } from "@/utils/maskUtils";
 import { getImageUrl } from "@/lib/utils";
+import { getCachedChatHistory, fetchChatHistory } from "@/lib/appCache";
+
+function formatSessions(sessions = [], userRole = null) {
+    return sessions.map(session => {
+        const dateObj = new Date(session.createdAt || session.startTime || Date.now());
+
+        const today = new Date();
+        const yesterday = new Date(today);
+        yesterday.setDate(yesterday.getDate() - 1);
+
+        let dateGroup = "Older";
+        if (dateObj.toDateString() === today.toDateString()) {
+            dateGroup = "Today";
+        } else if (dateObj.toDateString() === yesterday.toDateString()) {
+            dateGroup = "Yesterday";
+        } else {
+            dateGroup = dateObj.toLocaleDateString('en-US', { day: 'numeric', month: 'long' });
+        }
+
+        let partner = {};
+        if (session.astrologerId && typeof session.astrologerId === 'object') {
+            partner = session.astrologerId;
+        } else if (session.userId && typeof session.userId === 'object') {
+            partner = session.userId;
+        }
+
+        let name = partner.displayName || partner.name || "Unknown User";
+        if (userRole === 'astrologer') {
+            name = maskUserName(name);
+        }
+
+        let type = "recent";
+        let status = session.status;
+        let displayStatus = status;
+        if (status === 'missed' || status === 'failed') {
+            type = "missed";
+            if (session.terminationReason === 'declined_by_astrologer') {
+                displayStatus = 'declined';
+            } else {
+                displayStatus = 'missed';
+            }
+        }
+
+        return {
+            id: session._id,
+            roomId: session.roomId,
+            name,
+            time: dateObj.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
+            status: displayStatus,
+            date: dateGroup,
+            type,
+            avatar: partner.image || partner.profileImage,
+            gender: partner.gender,
+            duration: session.totalDuration || 0,
+            partnerId: partner._id,
+            partnerSlug: partner.slug || null,
+            isAstrologerSession: !!(session.astrologerId && typeof session.astrologerId === 'object'),
+            sessionType: session.sessionType || 'chat'
+        };
+    });
+}
 
 export default function HistoryPage() {
     const router = useRouter();
     const { user } = useAuth();
-    const [activeTab, setActiveTab] = useState('recent');
-    const [historyData, setHistoryData] = useState([]);
-    const [loading, setLoading] = useState(true);
+    const userId = user?._id || user?.id || null;
+    const userRole = user?.role || null;
+    const isGuest = Boolean(user?.isGuest);
 
-    
+    const initialSessions = getCachedChatHistory(userId);
+    const [activeTab, setActiveTab] = useState('recent');
+    const [historyData, setHistoryData] = useState(() => initialSessions ? formatSessions(initialSessions, userRole) : []);
+    const [loading, setLoading] = useState(() => Boolean(userId && !isGuest && initialSessions === null));
 
     useEffect(() => {
-        const fetchHistory = async () => {
+        let active = true;
+        const loadHistory = async () => {
             try {
-                const { default: api } = await import("@/lib/api");
-                const { data } = await api.get('/chat/history');
-                if (data.success && data.sessions) {
-                    const formattedData = data.sessions.map(session => {
-                        const dateObj = new Date(session.createdAt || session.startTime || Date.now());
-                        
-                        // Grouping logic
-                        const today = new Date();
-                        const yesterday = new Date(today);
-                        yesterday.setDate(yesterday.getDate() - 1);
-                        
-                        let dateGroup = "Older";
-                        if (dateObj.toDateString() === today.toDateString()) {
-                            dateGroup = "Today";
-                        } else if (dateObj.toDateString() === yesterday.toDateString()) {
-                            dateGroup = "Yesterday";
-                        } else {
-                            dateGroup = dateObj.toLocaleDateString('en-US', { day: 'numeric', month: 'long' });
-                        }
-
-                        // Determine name and status
-                        let partner = {};
-                        if (session.astrologerId && typeof session.astrologerId === 'object') {
-                            partner = session.astrologerId;
-                        } else if (session.userId && typeof session.userId === 'object') {
-                            partner = session.userId;
-                        }
-
-                        let name = partner.displayName || partner.name || "Unknown User";
-                        if (user?.role === 'astrologer') {
-                            name = maskUserName(name);
-                        }
-                        
-                        let type = "recent";
-                        let status = session.status;
-                        let displayStatus = status;
-                        if (status === 'missed' || status === 'failed') {
-                            type = "missed";
-                            if (session.terminationReason === 'declined_by_astrologer') {
-                                displayStatus = 'declined';
-                            } else {
-                                displayStatus = 'missed';
-                            }
-                        }
-                        
-                        return {
-                            id: session._id,
-                            roomId: session.roomId,
-                            name,
-                            time: dateObj.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
-                            status: displayStatus,
-                            date: dateGroup,
-                            type,
-                            avatar: partner.image || partner.profileImage,
-                            gender: partner.gender,
-                            duration: session.totalDuration || 0,
-                            partnerId: partner._id,
-                            isAstrologerSession: !!(session.astrologerId && typeof session.astrologerId === 'object'),
-                            sessionType: session.sessionType || 'chat'
-                        };
-                    });
-                    setHistoryData(formattedData);
+                const sessions = await fetchChatHistory(userId);
+                if (active && sessions) {
+                    setHistoryData(formatSessions(sessions, userRole));
                 }
             } catch (error) {
-                console.error("Failed to fetch history:", error);
+                console.warn("Failed to fetch history:", error?.message || error);
             } finally {
-                setLoading(false);
+                if (active) setLoading(false);
             }
         };
 
-        if (user && !user.isGuest) {
-            fetchHistory();
+        if (userId && !isGuest) {
+            const cached = getCachedChatHistory(userId);
+            if (cached) {
+                setHistoryData(formatSessions(cached, userRole));
+                setLoading(false);
+            }
+            loadHistory();
         } else {
             setLoading(false);
             setHistoryData([]);
         }
-    }, [user]);
+
+        return () => {
+            active = false;
+        };
+    }, [userId, userRole, isGuest]);
 
     const filteredData = historyData.filter(item => activeTab === 'missed' ? item.type === 'missed' : true);
     
@@ -169,52 +184,49 @@ export default function HistoryPage() {
                         <div key={dateGroup} className="space-y-3">
                             <h2 className="text-[11px] font-black text-slate-400 uppercase tracking-[0.2em] px-1">{dateGroup}</h2>
                             <div className="space-y-2.5">
-                                {groupItems.map((item, i) => (
+                                {groupItems.map((item, i) => {
+                                    const canViewChat = Boolean(item.roomId && !['audio', 'call', 'voice'].includes(item.sessionType) && item.type !== 'missed');
+
+                                    return (
                                     <motion.div
                                         key={item.id || i}
                                         initial={{ opacity: 0, y: 10 }}
                                         animate={{ opacity: 1, y: 0 }}
                                         transition={{ delay: i * 0.03 }}
-                                        onClick={() => {
-                                            if (item.roomId && item.sessionType !== 'audio') {
-                                                router.push(`/chat/room?id=${item.roomId}`);
-                                            }
-                                        }}
-                                        className={`p-4 rounded-[22px] bg-white/[0.04] backdrop-blur-2xl border border-white/10 shadow-[0_4px_20px_rgba(0,0,0,0.25)] flex items-center gap-3.5 group active:scale-[0.98] transition-all ${item.sessionType !== 'audio' ? 'cursor-pointer hover:border-white/20' : ''}`}
+                                        className="p-3.5 rounded-[22px] bg-white/[0.04] backdrop-blur-2xl border border-white/10 shadow-[0_4px_20px_rgba(0,0,0,0.25)] flex items-center gap-3 transition-all"
                                     >
                                         <div className="w-12 h-12 rounded-[18px] bg-gradient-to-tr from-white/10 to-white/5 flex items-center justify-center border border-white/10 overflow-hidden shrink-0 shadow-sm">
                                             <img src={getImageUrl(item.avatar, item.gender)} alt={item.name} className="w-full h-full object-cover" />
                                         </div>
                                         <div className="flex-1 min-w-0">
                                             <h3 
-                                                className="text-white font-bold text-sm leading-snug truncate hover:text-electric-violet transition cursor-pointer"
-                                                onClick={(e) => {
+                                                className={`text-white font-bold text-sm leading-snug truncate ${item.isAstrologerSession ? 'hover:text-electric-violet transition cursor-pointer' : ''}`}
+                                                onClick={() => {
                                                     if (item.isAstrologerSession) {
-                                                        e.stopPropagation();
-                                                        router.push(`/astrologer?id=${item.partnerDetails?.slug || item.partnerId}`);
+                                                        router.push(`/astrologer?id=${item.partnerSlug || item.partnerId}`);
                                                     }
                                                 }}
                                             >
                                                 {item.name}
                                             </h3>
-                                            <div className="flex items-center gap-1.5 mt-1 text-[11px] text-slate-400">
-                                                <span>{item.time}</span>
+                                            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-1 text-[11px] text-slate-400">
+                                                <span className="whitespace-nowrap">{item.time}</span>
                                                 {item.duration > 0 && (
                                                     <>
                                                         <span className="opacity-40">•</span>
-                                                        <span className="text-emerald-400 font-medium">
+                                                        <span className="text-emerald-400 font-medium whitespace-nowrap">
                                                             {Math.floor(item.duration / 60)}m {Math.floor(item.duration % 60)}s
                                                         </span>
                                                     </>
                                                 )}
                                                 <span className="opacity-40">•</span>
-                                                <div className="flex items-center gap-1">
+                                                <div className="flex items-center gap-1 whitespace-nowrap">
                                                     {item.type === 'missed' ? (
-                                                        <PhoneOff size={11} className="text-rose-400" />
+                                                        <PhoneOff size={11} className="text-rose-400 shrink-0" />
                                                     ) : item.sessionType === 'audio' ? (
-                                                        <Phone size={11} className="text-emerald-400" />
+                                                        <Phone size={11} className="text-emerald-400 shrink-0" />
                                                     ) : (
-                                                        <MessageCircle size={11} className="text-blue-400" />
+                                                        <MessageCircle size={11} className="text-blue-400 shrink-0" />
                                                     )}
                                                     <span className="capitalize text-[10px] font-medium text-slate-300">
                                                         {item.sessionType === 'audio' ? 'Audio' : 'Chat'} ({item.status})
@@ -222,8 +234,19 @@ export default function HistoryPage() {
                                                 </div>
                                             </div>
                                         </div>
+                                        {canViewChat && (
+                                            <button
+                                                type="button"
+                                                onClick={() => router.push(`/chat/room?id=${item.roomId}`)}
+                                                className="shrink-0 px-3 py-2 rounded-xl bg-electric-violet/15 hover:bg-electric-violet/25 border border-electric-violet/35 text-violet-200 text-[10px] font-bold uppercase tracking-wider flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer whitespace-nowrap"
+                                            >
+                                                <MessageCircle size={12} className="text-electric-violet" />
+                                                <span>View Chat</span>
+                                            </button>
+                                        )}
                                     </motion.div>
-                                ))}
+                                    );
+                                })}
                             </div>
                         </div>
                     );

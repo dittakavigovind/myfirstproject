@@ -221,19 +221,40 @@ exports.getTransactions = async (req, res) => {
         const limit = parseInt(req.query.limit) || 10;
         const skip = (page - 1) * limit;
 
-        const transactions = await Transaction.find({ user: req.user.id })
-            .sort({ createdAt: -1 })
-            .skip(skip)
-            .limit(limit)
-            .populate({
-                path: 'referenceId',
-                populate: [
-                    { path: 'astrologerId', select: 'displayName' },
-                    { path: 'userId', select: 'name displayName' }
-                ]
-            });
+        const [rawTransactions, total] = await Promise.all([
+            Transaction.find({ user: req.user.id })
+                .sort({ createdAt: -1 })
+                .skip(skip)
+                .limit(limit)
+                .lean(),
+            Transaction.countDocuments({ user: req.user.id })
+        ]);
 
-        const total = await Transaction.countDocuments({ user: req.user.id });
+        // Populate Session details safely only for Session transactions (avoids MissingSchemaError on refPath)
+        const sessionIds = rawTransactions
+            .filter(tx => tx.referenceModel === 'Session' && tx.referenceId)
+            .map(tx => tx.referenceId);
+
+        let sessionMap = new Map();
+        if (sessionIds.length > 0) {
+            const Session = require('../models/Session');
+            const sessions = await Session.find({ _id: { $in: sessionIds } })
+                .select('roomId sessionType astrologerId userId')
+                .populate('astrologerId', 'displayName')
+                .populate('userId', 'name displayName')
+                .lean();
+            sessionMap = new Map(sessions.map(s => [s._id.toString(), s]));
+        }
+
+        const transactions = rawTransactions.map(tx => {
+            if (tx.referenceModel === 'Session' && tx.referenceId) {
+                const sessionDoc = sessionMap.get(tx.referenceId.toString());
+                if (sessionDoc) {
+                    return { ...tx, referenceId: sessionDoc };
+                }
+            }
+            return tx;
+        });
 
         res.status(200).json({
             success: true,

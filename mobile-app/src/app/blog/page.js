@@ -38,7 +38,7 @@ export default function BlogList() {
     const fetchBlogs = async (pageNumber = 1) => {
         setLoading(true);
         try {
-            const { data } = await api.get(`/blog/posts?page=${pageNumber}&limit=${POSTS_PER_PAGE}`);
+            const { data } = await api.get(`/blog/posts?page=${pageNumber}&limit=${POSTS_PER_PAGE}&summary=true`);
             if (data && data.success) {
                 setBlogs(data.data || []);
                 setTotal(data.total || (data.data ? data.data.length : 0));

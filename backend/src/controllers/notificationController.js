@@ -141,10 +141,14 @@ exports.getMyNotifications = async (req, res) => {
 
         const notifications = await Notification.find(query)
             .sort({ createdAt: -1 })
-            .limit(50); // Limit to last 50 for performance
+            .limit(50) // Limit to last 50 for performance
+            .lean();
 
         // Compute unread count on the fly
-        const unreadCount = notifications.filter(n => !n.readBy.includes(userId)).length;
+        const userIdStr = String(userId);
+        const unreadCount = notifications.filter(
+            n => !Array.isArray(n.readBy) || !n.readBy.some(id => String(id) === userIdStr)
+        ).length;
 
         res.json({ success: true, notifications, unreadCount });
     } catch (error) {

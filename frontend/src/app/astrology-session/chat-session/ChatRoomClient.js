@@ -49,12 +49,22 @@ export default function ChatRoomClient() {
     const messagesEndRef = useRef(null);
     const inputRef = useRef(null);
 
+    const getSenderLabel = (senderModel, fallbackName = "") => {
+        const myModel = user?.role === 'astrologer' ? 'Astrologer' : 'User';
+        if (senderModel && senderModel === myModel) return 'You';
+        if (senderModel === 'Astrologer') return sessionMeta?.astrologerId?.displayName || (fallbackName && fallbackName !== 'You' ? fallbackName : 'Astrologer');
+        if (senderModel === 'User') return sessionMeta?.userId?.name || (fallbackName && fallbackName !== 'You' ? fallbackName : 'Seeker');
+        return fallbackName || 'Message';
+    };
+
     const handleStartReply = (msg) => {
         if (isReadOnly) return;
-        const isTargetMe = msg.senderId === user?._id || msg.senderModel === (user?.role === 'astrologer' ? 'Astrologer' : 'User');
-        const targetSenderName = isTargetMe 
-            ? 'You' 
-            : (msg.senderModel === 'Astrologer' ? 'Astrologer' : 'Seeker');
+        const myModel = user?.role === 'astrologer' ? 'Astrologer' : 'User';
+        const isTargetMe = msg.senderId === user?._id || msg.senderModel === myModel;
+        const targetSenderModel = msg.senderModel || (isTargetMe ? myModel : (user?.role === 'astrologer' ? 'User' : 'Astrologer'));
+        const storedSenderName = targetSenderModel === 'Astrologer'
+            ? (sessionMeta?.astrologerId?.displayName || 'Astrologer')
+            : (sessionMeta?.userId?.name || 'Seeker');
         
         let snippet = msg.content || '';
         if (!snippet && msg.mediaUrl) {
@@ -64,8 +74,8 @@ export default function ChatRoomClient() {
         setReplyingTo({
             id: msg._id,
             content: snippet,
-            senderModel: msg.senderModel || (isTargetMe ? (user?.role === 'astrologer' ? 'Astrologer' : 'User') : (user?.role === 'astrologer' ? 'User' : 'Astrologer')),
-            senderName: targetSenderName,
+            senderModel: targetSenderModel,
+            senderName: storedSenderName,
             mediaUrl: msg.mediaUrl || null,
             mediaType: msg.mediaType || null
         });
@@ -581,7 +591,7 @@ export default function ChatRoomClient() {
                     return (
                         <div key={msg._id || i} id={`msg-${msg._id || i}`} className={`flex items-end gap-1.5 group ${isMe ? 'justify-end' : 'justify-start'}`}>
                             <div className={`flex items-center gap-1.5 max-w-[75%] ${isMe ? 'flex-row-reverse' : 'flex-row'}`}>
-                                <div className={`w-full p-3 rounded-2xl shadow-sm ${isMe ? 'bg-purple-600 text-white rounded-br-none' : 'bg-white text-gray-800 rounded-bl-none border border-gray-100'
+                                <div className={`min-w-0 p-3 rounded-2xl shadow-sm ${isMe ? 'bg-purple-600 text-white rounded-br-none' : 'bg-white text-gray-800 rounded-bl-none border border-gray-100'
                                     }`}>
                                     {/* Quoted Message Preview */}
                                     {msg.replyTo && (
@@ -605,7 +615,7 @@ export default function ChatRoomClient() {
                                         >
                                             <div className="flex items-center justify-between gap-1 mb-0.5">
                                                 <span className={`text-[10px] font-bold tracking-tight truncate ${isMe ? 'text-amber-200' : 'text-purple-600'}`}>
-                                                    {msg.replyTo.senderName || (msg.replyTo.senderModel === 'Astrologer' ? 'Astrologer' : 'Seeker')}
+                                                    {getSenderLabel(msg.replyTo.senderModel, msg.replyTo.senderName)}
                                                 </span>
                                                 <Reply size={10} className="opacity-60 shrink-0" />
                                             </div>
@@ -640,7 +650,8 @@ export default function ChatRoomClient() {
                                         type="button"
                                         onClick={() => handleStartReply(msg)}
                                         title="Reply"
-                                        className="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity p-1.5 rounded-full hover:bg-gray-100 text-gray-400 hover:text-gray-600 shrink-0 self-center"
+                                        aria-label="Reply to message"
+                                        className="opacity-70 md:opacity-40 md:group-hover:opacity-100 hover:opacity-100 focus:opacity-100 transition-opacity p-1.5 rounded-full hover:bg-gray-100 text-gray-400 hover:text-gray-600 shrink-0 self-center"
                                     >
                                         <Reply size={13} />
                                     </button>
@@ -678,7 +689,7 @@ export default function ChatRoomClient() {
                                     <Reply size={15} className="text-purple-600 shrink-0" />
                                     <div className="overflow-hidden flex-1 text-left">
                                         <p className="text-[11px] font-bold text-purple-700 leading-tight">
-                                            Replying to {replyingTo.senderName}
+                                            Replying to {getSenderLabel(replyingTo.senderModel, replyingTo.senderName)}
                                         </p>
                                         <p className="text-xs text-gray-600 truncate leading-snug">
                                             {replyingTo.content}

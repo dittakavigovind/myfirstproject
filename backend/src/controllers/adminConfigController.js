@@ -1,5 +1,6 @@
 const AppConfig = require('../models/AppConfig');
 const PricingConfig = require('../models/PricingConfig');
+const { setCachedAppConfig, invalidateAppConfigCache } = require('../utils/configCache');
 
 // APP CONFIG
 
@@ -27,6 +28,7 @@ exports.updateAppConfig = async (req, res) => {
         Object.assign(config, req.body);
         
         await config.save();
+        setCachedAppConfig(config);
         res.status(200).json({ success: true, config, message: 'App configuration updated' });
     } catch (err) {
         console.error('Update App Config Error:', err);

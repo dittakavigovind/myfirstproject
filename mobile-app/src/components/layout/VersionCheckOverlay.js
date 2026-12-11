@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import api from "@/lib/api";
 import { AlertTriangle } from "lucide-react";
+import { getCachedPublicConfig, fetchPublicConfig } from "@/lib/appCache";
 
 const compareVersions = (v1, v2) => {
     const p1 = v1.split('.').map(str => parseInt(str, 10));
@@ -21,44 +21,51 @@ export default function VersionCheckOverlay() {
     const [storeUrl, setStoreUrl] = useState("");
 
     useEffect(() => {
-        const checkVersion = async () => {
-            try {
-                // 1. Fetch public config
-                const res = await api.get('/auth/public-config', {
-                    headers: { 'X-Silent-Error': 'true' },
-                    silent: true
-                });
-                const config = res.data.config;
+        let active = true;
 
-                if (!config) return;
+        const applyConfig = async (config) => {
+            if (!active || !config) return;
 
-                // 2. If forceUpdate master switch is ON, force immediately
-                if (config.forceUpdate) {
-                    setStoreUrl(config.playStoreUrl);
-                    setNeedsUpdate(true);
-                    return;
-                }
+            if (config.forceUpdate) {
+                setStoreUrl(config.playStoreUrl);
+                setNeedsUpdate(true);
+                return;
+            }
 
-                // 3. Compare semver version if we are on native app
-                if (typeof window !== "undefined" && window.Capacitor && window.Capacitor.isNativePlatform()) {
-                    const { App } = await import("@capacitor/app");
-                    const info = await App.getInfo();
-                    const currentVersion = info.version; // e.g. "1.0.0"
+            if (typeof window !== "undefined" && window.Capacitor && window.Capacitor.isNativePlatform()) {
+                const { App } = await import("@capacitor/app");
+                const info = await App.getInfo();
+                const currentVersion = info.version;
 
-                    if (config.minimumAppVersion) {
-                        const comparison = compareVersions(currentVersion, config.minimumAppVersion);
-                        if (comparison < 0) { // current < minimum
-                            setStoreUrl(config.playStoreUrl);
-                            setNeedsUpdate(true);
-                        }
+                if (config.minimumAppVersion) {
+                    const comparison = compareVersions(currentVersion, config.minimumAppVersion);
+                    if (comparison < 0) {
+                        setStoreUrl(config.playStoreUrl);
+                        setNeedsUpdate(true);
                     }
                 }
-            } catch (err) {
-                console.error("Failed to check app version:", err);
             }
         };
 
-        checkVersion();
+        const cached = getCachedPublicConfig();
+        if (cached) {
+            applyConfig(cached).catch((err) => console.warn("Version check warning:", err?.message || err));
+        }
+
+        // Defer network version check slightly so critical Home data gets full bandwidth on launch
+        const timer = setTimeout(async () => {
+            try {
+                const config = await fetchPublicConfig();
+                await applyConfig(config);
+            } catch (err) {
+                console.warn("Version check warning:", err?.message || err);
+            }
+        }, 1200);
+
+        return () => {
+            active = false;
+            clearTimeout(timer);
+        };
     }, []);
 
     if (!needsUpdate) return null;

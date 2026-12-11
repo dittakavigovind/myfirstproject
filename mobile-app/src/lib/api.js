@@ -102,6 +102,27 @@ api.interceptors.response.use(
             return Promise.reject(error);
         }
 
+        // Retry idempotent GET requests once on transient network/timeout stalls
+        const config = error?.config;
+        const isTransientNetwork =
+            error.message === "Network Error" ||
+            error.code === "ECONNABORTED" ||
+            error.code === "ERR_NETWORK";
+        const isHidden = typeof document !== "undefined" && (document.hidden || document.visibilityState === "hidden");
+
+        if (
+            isTransientNetwork &&
+            config &&
+            (config.method || "get").toLowerCase() === "get" &&
+            !config._retried &&
+            config.retry !== false &&
+            !isHidden
+        ) {
+            config._retried = true;
+            config.timeout = Math.max(config.timeout || 12000, 15000);
+            return api(config);
+        }
+
         // Check if request requested silent failure (e.g. background polling or notifications check)
         const isSilent =
             error?.config?.silent === true ||

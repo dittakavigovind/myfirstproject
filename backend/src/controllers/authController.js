@@ -212,9 +212,9 @@ exports.loginUser = async (req, res) => {
 exports.getMe = async (req, res) => {
     let userData = req.user.toObject ? req.user.toObject() : req.user;
     
-    // Fetch global config
-    const AppConfig = require('../models/AppConfig');
-    const config = await AppConfig.findOne();
+    // Fetch global config from short-TTL cache
+    const { getCachedAppConfig } = require('../utils/configCache');
+    const config = await getCachedAppConfig();
     userData.globalFeatures = config?.features || { chatEnabled: true, voiceEnabled: true, videoEnabled: true };
 
     if (userData.role === 'astrologer') {

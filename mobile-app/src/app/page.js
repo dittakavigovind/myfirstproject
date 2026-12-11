@@ -25,9 +25,23 @@ import { useAuth } from "@/context/AuthContext";
 import { useSocket } from "@/context/SocketContext";
 import { useBirthDetails } from "@/context/BirthDetailsContext";
 import { useRouter } from "next/navigation";
-import { useState, useEffect, useMemo } from "react";
-import api from "@/lib/api";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import { getImageUrl } from "@/lib/utils";
+import {
+  getCachedSiteSettings,
+  fetchSiteSettings,
+  getCachedAstrologers,
+  fetchAstrologersList,
+  getCachedHomeBlogs,
+  fetchHomeBlogs,
+  getCachedDailyHoroscope,
+  fetchDailyHoroscope,
+  getCachedFollowingIds,
+  fetchFollowingIds,
+  getCachedSessionCounts,
+  fetchSessionCounts,
+  preloadImageUrl,
+} from "@/lib/appCache";
 
 export default function Home() {
   const { user } = useAuth();
@@ -35,13 +49,17 @@ export default function Home() {
   const { birthDetails } = useBirthDetails();
   const router = useRouter();
 
-  const [horoscope, setHoroscope] = useState(null);
-  const [blogs, setBlogs] = useState([]);
-  const [astrologers, setAstrologers] = useState([]);
-  const [followingIds, setFollowingIds] = useState([]);
-  const [sessionCounts, setSessionCounts] = useState({});
-  const [siteSettings, setSiteSettings] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const userId = user?._id || user?.id || null;
+  const userRole = user?.role || null;
+  const isGuest = Boolean(user?.isGuest);
+
+  const [horoscope, setHoroscope] = useState(() => getCachedDailyHoroscope());
+  const [blogs, setBlogs] = useState(() => getCachedHomeBlogs() || []);
+  const [astrologers, setAstrologers] = useState(() => getCachedAstrologers() || []);
+  const [followingIds, setFollowingIds] = useState(() => getCachedFollowingIds(userId) || []);
+  const [sessionCounts, setSessionCounts] = useState(() => getCachedSessionCounts(userId) || {});
+  const [siteSettings, setSiteSettings] = useState(() => getCachedSiteSettings());
+  const [loading, setLoading] = useState(() => getCachedAstrologers() === null);
   const [bannerError, setBannerError] = useState(false);
 
   // Determine user's sign or default to Aries
@@ -58,131 +76,112 @@ export default function Home() {
   
 
 
+  const fetchDashboardData = useCallback(({ showSpinnerIfEmpty = false } = {}) => {
+    const isAstro = userRole === 'astrologer';
+
+    if (showSpinnerIfEmpty && astrologers.length === 0) {
+      setLoading(true);
+    }
+
+    // Fire each section independently so slow endpoints never block the promo banner or astrologers
+    fetchDailyHoroscope()
+      .then((data) => {
+        if (data) setHoroscope(data);
+      })
+      .catch(() => {});
+
+    fetchHomeBlogs()
+      .then((data) => {
+        if (data) setBlogs(data);
+      })
+      .catch(() => {});
+
+    fetchSiteSettings()
+      .then((settings) => {
+        if (settings) setSiteSettings(settings);
+      })
+      .catch(() => {});
+
+    if (!isAstro) {
+      fetchAstrologersList()
+        .then((data) => {
+          if (data) setAstrologers(data);
+        })
+        .catch(() => {})
+        .finally(() => {
+          setLoading(false);
+        });
+    } else {
+      setLoading(false);
+    }
+  }, [userRole]);
+
+  const pollAstrologers = useCallback(async () => {
+    if (userRole === 'astrologer') return;
+    try {
+      const data = await fetchAstrologersList();
+      if (data) {
+        setAstrologers(data);
+      }
+    } catch (error) {
+      console.warn("Silent polling notice:", error);
+    }
+  }, [userRole]);
+
   useEffect(() => {
-    if (user?.role === 'astrologer') {
+    if (userRole === 'astrologer') {
       router.replace('/profile');
       return;
     }
 
     fetchDashboardData();
-
-    if (socket) {
-      const handleStatusChange = (data) => {
-        setAstrologers((prev) =>
-          prev.map(astro =>
-            astro._id === data.astrologerId ? { ...astro, ...data } : astro
-          )
-        );
-      };
-      socket.on("astrologer_status_changed", handleStatusChange);
-      return () => {
-        socket.off("astrologer_status_changed", handleStatusChange);
-      };
-    }
-  }, [user, router, socket]);
+  }, [userId, userRole, router, fetchDashboardData]);
 
   useEffect(() => {
-    if (user && user.role !== 'astrologer' && !user.isGuest) {
+    if (!socket) return;
+    const handleStatusChange = (data) => {
+      setAstrologers((prev) =>
+        prev.map(astro =>
+          astro._id === data.astrologerId ? { ...astro, ...data } : astro
+        )
+      );
+    };
+    socket.on("astrologer_status_changed", handleStatusChange);
+    return () => {
+      socket.off("astrologer_status_changed", handleStatusChange);
+    };
+  }, [socket]);
+
+  useEffect(() => {
+    if (userId && userRole !== 'astrologer' && !isGuest) {
+      const cachedFollowing = getCachedFollowingIds(userId);
+      if (cachedFollowing) setFollowingIds(cachedFollowing);
+
+      const cachedCounts = getCachedSessionCounts(userId);
+      if (cachedCounts) setSessionCounts(cachedCounts);
+
       const pollInterval = setInterval(() => {
         if (typeof document !== "undefined" && document.hidden) return;
         pollAstrologers();
       }, 15000);
 
       // Fetch following list silently
-      api.get("/users/following", {
-        headers: { 'X-Silent-Error': 'true' },
-        silent: true
-      }).then(res => {
-        if (res.data && res.data.success && res.data.following) {
-          setFollowingIds(res.data.following.map(a => a._id || a.id));
-        }
-      }).catch(err => console.warn("Failed to fetch following", err));
+      fetchFollowingIds(userId)
+        .then((ids) => {
+          if (ids) setFollowingIds(ids);
+        })
+        .catch(err => console.warn("Failed to fetch following", err));
 
       // Fetch chat history for most interacted silently
-      api.get("/chat/history", {
-        headers: { 'X-Silent-Error': 'true' },
-        silent: true
-      }).then(res => {
-        if (res.data && res.data.success && res.data.sessions) {
-          const counts = {};
-          res.data.sessions.forEach(session => {
-            const astroId = session.astrologerId?._id || session.astrologerId;
-            if (astroId) {
-              counts[astroId] = (counts[astroId] || 0) + 1;
-            }
-          });
-          setSessionCounts(counts);
-        }
-      }).catch(err => console.warn("Failed to fetch chat history", err));
+      fetchSessionCounts(userId)
+        .then((counts) => {
+          if (counts) setSessionCounts(counts);
+        })
+        .catch(err => console.warn("Failed to fetch chat history", err));
 
       return () => clearInterval(pollInterval);
     }
-  }, [user]);
-
-  const fetchDashboardData = async () => {
-    // Safety timer: ensure loading spinner never gets stuck indefinitely
-    const safetyTimer = setTimeout(() => {
-      setLoading(false);
-    }, 6000);
-
-    try {
-      const isAstro = user?.role === 'astrologer';
-
-      // Fetch horoscope, astrologers (if applicable), and blogs in parallel with safe fallbacks
-      const fetchPromises = [
-        api.get("/horoscope-manager/daily", { silent: true, headers: { 'X-Silent-Error': 'true' } }).catch(() => ({ data: { data: null } })),
-        api.get("/blog/posts?limit=5", { silent: true, headers: { 'X-Silent-Error': 'true' } }).catch(() => ({ data: { data: [] } })),
-        api.get("/site-settings", { silent: true, headers: { 'X-Silent-Error': 'true' } }).catch(() => ({ data: { settings: null } }))
-      ];
-
-      // Only fetch live astrologers if the user is NOT an astrologer
-      if (!isAstro) {
-        fetchPromises.push(api.get("/astro/astrologers", { silent: true, headers: { 'X-Silent-Error': 'true' } }).catch(() => ({ data: { data: [] } })));
-      }
-
-      const results = await Promise.all(fetchPromises);
-      const horoscopeRes = results[0];
-      const blogRes = results[1];
-      const settingsRes = results[2];
-      const astroRes = !isAstro ? results[3] : { data: { data: [] } };
-
-      if (horoscopeRes?.data && horoscopeRes.data.data) {
-        setHoroscope(horoscopeRes.data.data);
-      }
-
-      if (settingsRes?.data && settingsRes.data.settings) {
-        setSiteSettings(settingsRes.data.settings);
-      }
-
-      if (!isAstro && astroRes?.data && astroRes.data.data) {
-        setAstrologers(astroRes.data.data);
-      }
-
-      if (blogRes?.data && blogRes.data.data) {
-        setBlogs(blogRes.data.data);
-      }
-    } catch (error) {
-      console.warn("Notice: Error fetching dashboard data:", error);
-    } finally {
-      clearTimeout(safetyTimer);
-      setLoading(false);
-    }
-  };
-
-  const pollAstrologers = async () => {
-    if (user?.role === 'astrologer') return;
-    try {
-      const astroRes = await api.get("/astro/astrologers", {
-        headers: { 'X-Silent-Error': 'true' },
-        silent: true
-      });
-      if (astroRes?.data && astroRes.data.data) {
-        setAstrologers(astroRes.data.data);
-      }
-    } catch (error) {
-      console.warn("Silent polling notice:", error);
-    }
-  };
+  }, [userId, userRole, isGuest, pollAstrologers]);
 
   const sortedAstrologers = useMemo(() => {
     return [...astrologers].sort((a, b) => {
@@ -250,6 +249,13 @@ export default function Home() {
   const promoLink = user?.role === 'astrologer' ? siteSettings?.astrologerPromoLink 
                   : user?.role === 'manager' ? siteSettings?.managerPromoLink 
                   : siteSettings?.mobilePromoLink;
+
+  useEffect(() => {
+    setBannerError(false);
+    if (promoEnabled && promoBannerUrl) {
+      preloadImageUrl(getImageUrl(promoBannerUrl));
+    }
+  }, [promoEnabled, promoBannerUrl]);
 
   return (
     <div className="space-y-4 animate-in fade-in duration-500 overflow-x-hidden">
@@ -392,10 +398,7 @@ export default function Home() {
 
       {/* Promotional Banner */}
       {promoEnabled && promoBannerUrl && !bannerError && (
-        <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.2 }}
+        <div
           className="mt-4"
           onClick={() => {
             if (promoLink) {
@@ -411,11 +414,14 @@ export default function Home() {
             <img
               src={getImageUrl(promoBannerUrl)}
               alt="Promotion"
+              loading="eager"
+              decoding="async"
+              fetchPriority="high"
               onError={() => setBannerError(true)}
               className="w-full h-auto object-contain"
             />
           </div>
-        </motion.div>
+        </div>
       )}
 
       {user?.role !== 'astrologer' && (
@@ -433,9 +439,15 @@ export default function Home() {
             </button>
           </div>
 
-          {loading ? (
-            <div className="flex justify-center py-6">
-              <div className="w-6 h-6 rounded-full border-2 border-violet-500/20 border-t-violet-400 animate-spin" />
+          {loading && astrologers.length === 0 ? (
+            <div className="grid grid-cols-4 gap-y-4 gap-x-2.5 pt-1 pb-2">
+              {Array.from({ length: 8 }).map((_, idx) => (
+                <div key={idx} className="flex flex-col items-center gap-1.5 animate-pulse">
+                  <div className="w-[62px] h-[62px] rounded-[22px] bg-white/10 border border-white/5" />
+                  <div className="h-2.5 w-12 rounded bg-white/10" />
+                  <div className="h-3 w-9 rounded bg-amber-400/10" />
+                </div>
+              ))}
             </div>
           ) : astrologers.length > 0 ? (
             <div className="grid grid-cols-4 gap-y-4 gap-x-2.5 pt-1 pb-2">
@@ -489,7 +501,7 @@ export default function Home() {
               <p className="text-xs text-slate-400">No live astrologers right now.</p>
               <button
                 type="button"
-                onClick={() => { setLoading(true); fetchDashboardData(); }}
+                onClick={() => fetchDashboardData({ showSpinnerIfEmpty: true })}
                 className="px-3 py-1 rounded-full bg-violet-500/10 hover:bg-violet-500/20 text-violet-300 border border-violet-500/30 text-[10px] font-bold active:scale-95 transition-all"
               >
                 ↻ Refresh

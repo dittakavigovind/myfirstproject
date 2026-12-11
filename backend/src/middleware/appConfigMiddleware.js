@@ -1,4 +1,4 @@
-const AppConfig = require('../models/AppConfig');
+const { getCachedAppConfig } = require('../utils/configCache');
 
 exports.checkMaintenanceMode = async (req, res, next) => {
     try {
@@ -7,7 +7,7 @@ exports.checkMaintenanceMode = async (req, res, next) => {
             return next();
         }
 
-        const config = await AppConfig.findOne();
+        const config = await getCachedAppConfig();
         
         if (config && config.maintenanceMode && config.maintenanceMode.enabled) {
             return res.status(503).json({

@@ -35,7 +35,7 @@ export default function SessionBanner() {
         } else {
             setActiveSession(null);
         }
-    }, [user, pathname]);
+    }, [user?._id, user?.id, user?.isGuest, isChatPage]);
 
     const { socket } = useSocket();
 

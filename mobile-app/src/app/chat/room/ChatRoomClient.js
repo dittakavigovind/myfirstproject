@@ -117,14 +117,22 @@ export default function ChatRoomClient() {
     // Emoji Picker state
     const [showEmojiPicker, setShowEmojiPicker] = useState(false);
 
+    const getSenderLabel = (senderModel, fallbackName = "") => {
+        const myModel = user?.role === 'astrologer' ? 'Astrologer' : 'User';
+        if (senderModel && senderModel === myModel) return 'You';
+        if (senderModel === 'Astrologer') return astrologer?.displayName || (fallbackName && fallbackName !== 'You' ? fallbackName : 'Astrologer');
+        if (senderModel === 'User') return chatUser?.name || (fallbackName && fallbackName !== 'You' ? fallbackName : 'Seeker');
+        return fallbackName || 'Message';
+    };
+
     const handleStartReply = (msg) => {
         if (isReadOnly) return;
-        const isTargetMe = msg.senderId === (user?.astrologerId || user?._id) || msg.senderModel === (user?.role === 'astrologer' ? 'Astrologer' : 'User');
-        const targetSenderName = isTargetMe 
-            ? 'You' 
-            : (msg.senderModel === 'Astrologer' 
-                ? (astrologer?.displayName || 'Astrologer') 
-                : (chatUser?.name || 'Seeker'));
+        const myModel = user?.role === 'astrologer' ? 'Astrologer' : 'User';
+        const isTargetMe = msg.senderId === (user?.astrologerId || user?._id || user?.id) || msg.senderModel === myModel;
+        const targetSenderModel = msg.senderModel || (isTargetMe ? myModel : (user?.role === 'astrologer' ? 'User' : 'Astrologer'));
+        const storedSenderName = targetSenderModel === 'Astrologer'
+            ? (astrologer?.displayName || 'Astrologer')
+            : (chatUser?.name || 'Seeker');
         
         let snippet = msg.content || '';
         if (!snippet && msg.mediaUrl) {
@@ -134,8 +142,8 @@ export default function ChatRoomClient() {
         setReplyingTo({
             id: msg._id,
             content: snippet,
-            senderModel: msg.senderModel || (isTargetMe ? (user?.role === 'astrologer' ? 'Astrologer' : 'User') : (user?.role === 'astrologer' ? 'User' : 'Astrologer')),
-            senderName: targetSenderName,
+            senderModel: targetSenderModel,
+            senderName: storedSenderName,
             mediaUrl: msg.mediaUrl || null,
             mediaType: msg.mediaType || null
         });
@@ -1662,11 +1670,11 @@ export default function ChatRoomClient() {
                                     dragConstraints={{ left: 0, right: 0 }}
                                     dragElastic={0.25}
                                     onDragEnd={(e, info) => {
-                                        if (info.offset.x > 40) {
+                                        if (Math.abs(info.offset.x) > 35) {
                                             handleStartReply(msg);
                                         }
                                     }}
-                                    className={`w-full px-4 py-2.5 rounded-2xl relative shadow-2xl transition-all ${isMe
+                                    className={`min-w-0 px-4 py-2.5 rounded-2xl relative shadow-2xl transition-all ${isMe
                                         ? 'bg-gradient-to-br from-electric-violet to-purple-600 text-[#ffffff] rounded-tr-none border border-white/10'
                                         : 'glass-panel bg-white/5 border border-white/10 text-slate-100 rounded-tl-none'
                                     }`}
@@ -1693,7 +1701,7 @@ export default function ChatRoomClient() {
                                         >
                                             <div className="flex items-center justify-between gap-1 mb-0.5">
                                                 <span className={`text-[10px] font-bold tracking-tight truncate ${isMe ? 'text-solar-gold' : 'text-purple-300'}`}>
-                                                    {msg.replyTo.senderName || (msg.replyTo.senderModel === 'Astrologer' ? 'Astrologer' : 'Seeker')}
+                                                    {getSenderLabel(msg.replyTo.senderModel, msg.replyTo.senderName)}
                                                 </span>
                                                 <Reply size={10} className="opacity-60 shrink-0" />
                                             </div>
@@ -1743,7 +1751,8 @@ export default function ChatRoomClient() {
                                         type="button"
                                         onClick={() => handleStartReply(msg)}
                                         title="Reply"
-                                        className="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity p-1.5 rounded-full hover:bg-white/10 text-slate-400 hover:text-white shrink-0 self-center"
+                                        aria-label="Reply to message"
+                                        className="opacity-70 hover:opacity-100 active:scale-90 transition-all p-1.5 rounded-full bg-white/[0.06] hover:bg-white/15 border border-white/10 text-slate-300 hover:text-white shrink-0 self-center"
                                     >
                                         <Reply size={13} />
                                     </button>
@@ -1849,7 +1858,7 @@ export default function ChatRoomClient() {
                                         <Reply size={15} className="text-solar-gold shrink-0" />
                                         <div className="overflow-hidden flex-1 text-left">
                                             <p className="text-[11px] font-bold text-solar-gold leading-tight">
-                                                Replying to {replyingTo.senderName}
+                                                Replying to {getSenderLabel(replyingTo.senderModel, replyingTo.senderName)}
                                             </p>
                                             <p className="text-xs text-slate-300 truncate leading-snug">
                                                 {replyingTo.content}

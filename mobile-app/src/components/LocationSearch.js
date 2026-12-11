@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import { MapPin, Search, Loader2 } from 'lucide-react';
 import api from '../lib/api';
 
-export default function LocationSearch({ onLocationSelect, placeholder = "Search City...", darkMode = true, showIcon = true, showLeftIcon = false, defaultValue = "", restrictCountry = null, variant = "default", inputClassName = "" }) {
+export default function LocationSearch({ onLocationSelect, onInputChange, placeholder = "Search City...", darkMode = true, showIcon = true, showLeftIcon = false, defaultValue = "", restrictCountry = null, variant = "default", inputClassName = "" }) {
     const [query, setQuery] = useState(defaultValue);
     const [suggestions, setSuggestions] = useState([]);
     const [searching, setSearching] = useState(false);
@@ -131,6 +131,7 @@ export default function LocationSearch({ onLocationSelect, placeholder = "Search
         const val = e.target.value;
         setQuery(val);
         setError('');
+        if (onInputChange) onInputChange(val);
 
         if (debounceTimer.current) clearTimeout(debounceTimer.current);
 

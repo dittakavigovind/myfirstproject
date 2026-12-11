@@ -1,19 +1,35 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Preferences } from "@capacitor/preferences";
 import { PushNotifications } from "@capacitor/push-notifications";
 import { Capacitor } from "@capacitor/core";
 import { useRouter, usePathname } from "next/navigation";
 import api, { setApiToken, clearApiToken } from "@/lib/api";
+import {
+    getCachedAuthUser,
+    setCachedAuthUser,
+    clearUserCaches,
+    prefetchDashboardEssentials,
+    setCachedNotifications,
+} from "@/lib/appCache";
 
 const AuthContext = createContext();
 
 export function AuthProvider({ children }) {
-    const [user, setUser] = useState(null);
+    const [user, setUserState] = useState(null);
     const [loading, setLoading] = useState(true);
     const router = useRouter();
     const pathname = usePathname();
+    const pushInitializedRef = useRef(false);
+
+    const setUser = useCallback((updater) => {
+        setUserState((prev) => {
+            const next = typeof updater === "function" ? updater(prev) : updater;
+            setCachedAuthUser(next);
+            return next;
+        });
+    }, []);
 
     useEffect(() => {
         checkUser();
@@ -28,26 +44,53 @@ export function AuthProvider({ children }) {
     }, []);
 
     const checkUser = async () => {
+        // Start warming site-settings & astrologers in parallel with auth check
+        prefetchDashboardEssentials();
+
         try {
             const { value: token } = await Preferences.get({ key: "authToken" });
 
             if (token) {
                 setApiToken(token);
-                // Fetch user details from the backend
-                const response = await api.get("/auth/me");
-                setUser(response.data);
-                
+                const cachedUser = getCachedAuthUser();
+                let unblockedFromCache = false;
+
+                if (cachedUser) {
+                    setUserState(cachedUser);
+                    setLoading(false);
+                    unblockedFromCache = true;
+                }
+
+                // Fetch fresh user details from the backend (silently if already unblocked from cache)
+                const response = await api.get(
+                    "/auth/me",
+                    unblockedFromCache
+                        ? { headers: { 'X-Silent-Error': 'true' }, silent: true }
+                        : undefined
+                );
+
+                setUser((prev) => ({
+                    ...response.data,
+                    unreadNotifications: prev?.unreadNotifications,
+                }));
+
                 // Fetch unread count for the bell badge silently
                 api.get("/notifications/my", {
                     headers: { 'X-Silent-Error': 'true' },
                     silent: true
                 }).then(notifRes => {
                     if (notifRes.data && notifRes.data.success) {
-                        setUser(prev => ({ ...prev, unreadNotifications: notifRes.data.unreadCount }));
+                        const uid = response.data?._id || response.data?.id;
+                        if (uid && Array.isArray(notifRes.data.notifications)) {
+                            setCachedNotifications(uid, notifRes.data.notifications, notifRes.data.unreadCount);
+                        }
+                        setUser(prev => prev ? ({ ...prev, unreadNotifications: notifRes.data.unreadCount }) : prev);
                     }
                 }).catch(err => console.warn("Notifications badge fetch notice:", err));
 
                 registerPushNotifications();
+            } else {
+                clearUserCaches();
             }
         } catch (error) {
             console.warn("Failed to authenticate user on load", error);
@@ -57,7 +100,9 @@ export function AuthProvider({ children }) {
     };
 
     const registerPushNotifications = async () => {
+        if (pushInitializedRef.current) return;
         if (Capacitor.isNativePlatform()) {
+            pushInitializedRef.current = true;
             let permStatus = await PushNotifications.checkPermissions();
             if (permStatus.receive === 'prompt') {
                 permStatus = await PushNotifications.requestPermissions();
@@ -130,12 +175,15 @@ export function AuthProvider({ children }) {
 
     const checkUnreadCount = async () => {
         try {
-            const notifRes = await api.get("/notifications/my");
+            const notifRes = await api.get("/notifications/my", {
+                headers: { 'X-Silent-Error': 'true' },
+                silent: true
+            });
             if (notifRes.data.success) {
                 setUser(prev => prev ? ({ ...prev, unreadNotifications: notifRes.data.unreadCount }) : prev);
             }
         } catch (e) {
-            console.error("Failed to refresh unread count", e);
+            console.warn("Failed to refresh unread count", e?.message || e);
         }
     };
 
@@ -173,9 +221,11 @@ export function AuthProvider({ children }) {
             console.error("Error ending sessions on logout", e);
         }
         clearApiToken();
+        clearUserCaches();
+        pushInitializedRef.current = false;
         await Preferences.remove({ key: "authToken" });
         await Preferences.remove({ key: "fcmToken" });
-        setUser(null);
+        setUserState(null);
         router.push("/auth");
     };
 

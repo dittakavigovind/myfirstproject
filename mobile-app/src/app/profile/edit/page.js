@@ -3,22 +3,62 @@
 import { useState, useRef, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
+import { useBirthDetails } from "@/context/BirthDetailsContext";
 import api from "@/lib/api";
-import { ChevronLeft, Camera, Save, Loader2, Image as ImageIcon, Calendar, Clock, MapPin, Info } from "lucide-react";
-import CosmicCard from "@/components/CosmicCard";
+import { ChevronLeft, Camera, Save, Loader2, Image as ImageIcon, Calendar, Clock, MapPin } from "lucide-react";
 import CosmicLoader from "@/components/CosmicLoader";
+import LocationSearch from "@/components/LocationSearch";
 import toast from "react-hot-toast";
 import { getImageUrl } from "@/lib/utils";
 import { motion, AnimatePresence } from "framer-motion";
 
+function toDateInputValue(rawDate) {
+    if (!rawDate) return "";
+    const str = String(rawDate).trim();
+    const ymdMatch = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (ymdMatch) return `${ymdMatch[1]}-${ymdMatch[2]}-${ymdMatch[3]}`;
+    const d = new Date(str);
+    if (isNaN(d.getTime())) return "";
+    return d.toISOString().split("T")[0];
+}
+
+function toTimeInputValue(rawTime) {
+    if (!rawTime) return "";
+    const str = String(rawTime).trim();
+    if (str.includes("T")) {
+        const d = new Date(str);
+        if (!isNaN(d.getTime())) {
+            const hh = String(d.getHours()).padStart(2, "0");
+            const mm = String(d.getMinutes()).padStart(2, "0");
+            return `${hh}:${mm}`;
+        }
+    }
+    const ampmMatch = str.match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*(am|pm)$/i);
+    if (ampmMatch) {
+        let hours = parseInt(ampmMatch[1], 10);
+        const mins = ampmMatch[2];
+        const meridian = ampmMatch[3].toLowerCase();
+        if (meridian === "pm" && hours < 12) hours += 12;
+        if (meridian === "am" && hours === 12) hours = 0;
+        return `${String(hours).padStart(2, "0")}:${mins}`;
+    }
+    const hmMatch = str.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
+    if (hmMatch) {
+        return `${String(parseInt(hmMatch[1], 10)).padStart(2, "0")}:${hmMatch[2]}`;
+    }
+    return "";
+}
+
 export default function EditProfile() {
     const router = useRouter();
-    const { user, checkUser } = useAuth();
+    const { user, setUser, checkUser } = useAuth();
+    const { setBirthDetails } = useBirthDetails();
     
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [uploading, setUploading] = useState(false);
     const [showPhotoOptions, setShowPhotoOptions] = useState(false);
+    const hasInitializedRef = useRef(false);
     
     const cameraInputRef = useRef(null);
     const galleryInputRef = useRef(null);
@@ -26,15 +66,31 @@ export default function EditProfile() {
     const [formData, setFormData] = useState({
         displayName: "",
         bio: "",
-        profileImage: ""
+        profileImage: "",
+        gender: "",
+        birthDate: "",
+        birthTime: "",
+        birthPlace: "",
+        lat: "",
+        lng: "",
+        timezone: 5.5
     });
 
     useEffect(() => {
-        if (user) {
+        if (user && !hasInitializedRef.current) {
+            hasInitializedRef.current = true;
+            const bd = user.birthDetails || {};
             setFormData({
-                displayName: user.displayName || user.name || "",
+                displayName: user.displayName || (user.name === "User" ? "" : user.name) || "",
                 bio: user.bio || "",
-                profileImage: user.profileImage || ""
+                profileImage: user.profileImage || "",
+                gender: (user.gender || "").toLowerCase(),
+                birthDate: toDateInputValue(bd.date || bd.dob),
+                birthTime: toTimeInputValue(bd.time || bd.tob),
+                birthPlace: bd.place || bd.pob || "",
+                lat: bd.lat ?? "",
+                lng: bd.lng ?? "",
+                timezone: bd.timezone || 5.5
             });
             setLoading(false);
         }
@@ -64,6 +120,7 @@ export default function EditProfile() {
             if (data.success || data.filePath) {
                 const path = data.filePath || data.url; 
                 setFormData(prev => ({ ...prev, profileImage: path }));
+                toast.success("Photo uploaded. Tap Save Changes to update.");
             } else {
                 toast.error("Image upload failed");
             }
@@ -78,18 +135,92 @@ export default function EditProfile() {
 
     const handleSave = async (e) => {
         e.preventDefault();
+        const isAstrologer = user?.role === 'astrologer';
+        const trimmedName = formData.displayName.trim();
+
+        if (!trimmedName) {
+            toast.error("Please enter your name");
+            return;
+        }
+
+        if (!isAstrologer) {
+            const hasAnyBirthField = Boolean(formData.birthDate || formData.birthTime || formData.birthPlace.trim());
+            if (hasAnyBirthField) {
+                if (!formData.birthDate) {
+                    toast.error("Please select your date of birth");
+                    return;
+                }
+                if (!formData.birthTime) {
+                    toast.error("Please enter your time of birth");
+                    return;
+                }
+                if (!formData.birthPlace.trim() || formData.lat === "" || formData.lng === "") {
+                    toast.error("Please select your birth city from the suggestions");
+                    return;
+                }
+            }
+        }
+
         try {
             setSaving(true);
-            const { data } = await api.put('/users/profile', formData);
+            const payload = isAstrologer
+                ? {
+                    displayName: trimmedName,
+                    bio: formData.bio,
+                    profileImage: formData.profileImage
+                }
+                : {
+                    name: trimmedName,
+                    displayName: trimmedName,
+                    profileImage: formData.profileImage,
+                    ...(formData.gender ? { gender: formData.gender } : {}),
+                    ...(formData.birthDate && formData.birthTime && formData.birthPlace.trim()
+                        ? {
+                            birthDetails: {
+                                date: formData.birthDate,
+                                time: formData.birthTime,
+                                place: formData.birthPlace.trim(),
+                                lat: Number(formData.lat),
+                                lng: Number(formData.lng),
+                                timezone: formData.timezone || 5.5
+                            }
+                        }
+                        : {})
+                };
+
+            const { data } = await api.put('/users/profile', payload);
             if (data.success) {
-                if (checkUser) await checkUser();
+                if (data.user && setUser) {
+                    setUser((prev) => ({
+                        ...(prev || {}),
+                        ...data.user,
+                        unreadNotifications: prev?.unreadNotifications
+                    }));
+                } else if (checkUser) {
+                    await checkUser();
+                }
+
+                if (!isAstrologer && formData.birthDate && formData.birthTime && formData.birthPlace.trim() && setBirthDetails) {
+                    await setBirthDetails({
+                        name: trimmedName,
+                        gender: formData.gender || user?.gender || 'male',
+                        date: formData.birthDate,
+                        time: formData.birthTime,
+                        place: formData.birthPlace.trim(),
+                        lat: Number(formData.lat),
+                        lng: Number(formData.lng),
+                        timezone: formData.timezone || 5.5
+                    });
+                }
+
+                toast.success("Profile updated successfully!");
                 router.back();
             } else {
                 toast.error(data.message || "Failed to update profile");
             }
         } catch (error) {
             console.error("Save error", error);
-            toast.error("An error occurred while saving profile.");
+            toast.error(error?.response?.data?.message || "An error occurred while saving profile.");
         } finally {
             setSaving(false);
         }
@@ -99,71 +230,7 @@ export default function EditProfile() {
 
     const isAstrologer = user?.role === 'astrologer';
     const isAdmin = user?.role === 'admin';
-
-    const formatBirthDate = (rawDate) => {
-        if (!rawDate) return "Not Set";
-        const str = String(rawDate).trim();
-        const ymdMatch = str.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-        if (ymdMatch) {
-            return `${ymdMatch[3]}/${ymdMatch[2]}/${ymdMatch[1]}`;
-        }
-        const d = new Date(str);
-        if (isNaN(d.getTime())) return str;
-        const day = String(d.getDate()).padStart(2, '0');
-        const month = String(d.getMonth() + 1).padStart(2, '0');
-        const year = d.getFullYear();
-        return `${day}/${month}/${year}`;
-    };
-
-    const formatBirthTime = (rawTime) => {
-        if (!rawTime) return "Not Set";
-        const str = String(rawTime).trim();
-        if (str.includes('T')) {
-            const d = new Date(str);
-            if (!isNaN(d.getTime())) {
-                return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
-            }
-        }
-        const ampmMatch = str.match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*(am|pm)$/i);
-        if (ampmMatch) {
-            return `${parseInt(ampmMatch[1], 10)}:${ampmMatch[2]} ${ampmMatch[3].toUpperCase()}`;
-        }
-        const hmMatch = str.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
-        if (hmMatch) {
-            const hours = parseInt(hmMatch[1], 10);
-            const mins = hmMatch[2];
-            const ampm = hours >= 12 ? 'PM' : 'AM';
-            const h12 = hours % 12 || 12;
-            return `${h12}:${mins} ${ampm}`;
-        }
-        return str;
-    };
-
-    const dobDisplay = formatBirthDate(user?.birthDetails?.date || user?.birthDetails?.dob);
-    const tobDisplay = formatBirthTime(user?.birthDetails?.time || user?.birthDetails?.tob);
-    const pobDisplay = user?.birthDetails?.place || user?.birthDetails?.pob || "Not Set";
-
-    const birthDetailRows = [
-        {
-            label: "Date of Birth",
-            value: dobDisplay,
-            icon: Calendar,
-            iconClass: "bg-blue-500/15 border-blue-500/20 text-blue-400"
-        },
-        {
-            label: "Time of Birth",
-            value: tobDisplay,
-            icon: Clock,
-            iconClass: "bg-purple-500/15 border-purple-500/20 text-purple-400"
-        },
-        {
-            label: "Place of Birth",
-            value: pobDisplay,
-            icon: MapPin,
-            iconClass: "bg-emerald-500/15 border-emerald-500/20 text-emerald-400",
-            wrap: true
-        }
-    ];
+    const isNameLocked = isAstrologer && !isAdmin;
 
     return (
         <div className="pb-8">
@@ -191,16 +258,16 @@ export default function EditProfile() {
                             <div className="w-full h-full rounded-[20px] overflow-hidden bg-[#0c102a] border border-white/10 relative">
                                 {formData.profileImage ? (
                                     <img 
-                                        src={getImageUrl(formData.profileImage, user?.gender)} 
+                                        src={getImageUrl(formData.profileImage, formData.gender || user?.gender)} 
                                         alt="Profile" 
                                         className={`w-full h-full object-cover transition-opacity ${uploading ? 'opacity-50' : 'opacity-100'}`}
                                         onError={(e) => {
                                             e.target.onerror = null;
-                                            e.target.src = getImageUrl(null, user?.gender);
+                                            e.target.src = getImageUrl(null, formData.gender || user?.gender);
                                         }}
                                     />
                                 ) : (
-                                    <img src={getImageUrl(null, user?.gender)} alt="Profile" className="w-full h-full object-cover p-1 opacity-90" />
+                                    <img src={getImageUrl(null, formData.gender || user?.gender)} alt="Profile" className="w-full h-full object-cover p-1 opacity-90" />
                                 )}
                                 
                                 {uploading && (
@@ -244,18 +311,20 @@ export default function EditProfile() {
                 {/* Form Fields */}
                 <div className="space-y-3.5">
                     <div className="space-y-1.5">
-                        <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider ml-1">Display Name</label>
+                        <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider ml-1">
+                            {isAstrologer ? "Display Name" : "Full Name"}
+                        </label>
                         <input 
                             type="text"
                             name="displayName"
                             value={formData.displayName}
                             onChange={handleChange}
-                            disabled={!isAdmin}
-                            className={`w-full h-12 bg-white/[0.04] backdrop-blur-xl border border-white/10 rounded-2xl px-4 text-sm font-bold focus:outline-none focus:border-electric-violet focus:ring-1 focus:ring-electric-violet/50 transition-all ${!isAdmin ? 'text-slate-400 opacity-60 cursor-not-allowed' : 'text-white'}`}
+                            disabled={isNameLocked}
+                            className={`w-full h-12 bg-white/[0.04] backdrop-blur-xl border border-white/10 rounded-2xl px-4 text-sm font-bold focus:outline-none focus:border-electric-violet focus:ring-1 focus:ring-electric-violet/50 transition-all ${isNameLocked ? 'text-slate-400 opacity-60 cursor-not-allowed' : 'text-white'}`}
                             placeholder="Enter your name"
                             required
                         />
-                        {!isAdmin && <p className="text-[10px] text-slate-500 mt-1 ml-1 font-medium">Display name cannot be changed.</p>}
+                        {isNameLocked && <p className="text-[10px] text-slate-500 mt-1 ml-1 font-medium">Display name cannot be changed.</p>}
                     </div>
 
                     {isAstrologer && (
@@ -273,35 +342,91 @@ export default function EditProfile() {
                     )}
 
                     {!isAstrologer && (
-                        <div className="space-y-2.5">
-                            <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider ml-1 block">Birth Details</label>
+                        <>
+                            <div className="space-y-1.5">
+                                <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider ml-1 block">Gender</label>
+                                <div className="grid grid-cols-3 gap-1.5 p-1 bg-white/[0.04] backdrop-blur-xl rounded-2xl border border-white/10">
+                                    {['male', 'female', 'other'].map((g) => (
+                                        <button
+                                            key={g}
+                                            type="button"
+                                            onClick={() => setFormData((prev) => ({ ...prev, gender: g }))}
+                                            className={`h-10 rounded-xl text-xs font-bold capitalize transition-all ${
+                                                formData.gender === g
+                                                    ? 'bg-electric-violet text-white shadow-md shadow-electric-violet/25'
+                                                    : 'text-slate-400 hover:text-slate-200'
+                                            }`}
+                                        >
+                                            {g}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
 
-                            <div className="rounded-[22px] bg-white/[0.04] backdrop-blur-2xl border border-white/10 divide-y divide-white/[0.07] overflow-hidden">
-                                {birthDetailRows.map((row) => {
-                                    const Icon = row.icon;
-                                    return (
-                                        <div key={row.label} className="px-3.5 py-2.5 flex items-center justify-between gap-4">
-                                            <div className="flex items-center gap-2.5 shrink-0">
-                                                <div className={`w-8 h-8 rounded-xl border flex items-center justify-center ${row.iconClass}`}>
-                                                    <Icon size={14} />
-                                                </div>
-                                                <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">{row.label}</span>
+                            <div className="space-y-2.5">
+                                <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider ml-1 block">Birth Details</label>
+
+                                <div className="p-3.5 rounded-[22px] bg-white/[0.04] backdrop-blur-2xl border border-white/10 space-y-3">
+                                    <div className="grid grid-cols-2 gap-2.5">
+                                        <div className="space-y-1">
+                                            <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider ml-1 block">Date of Birth</label>
+                                            <div className="relative">
+                                                <Calendar size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-blue-400 pointer-events-none" />
+                                                <input
+                                                    type="date"
+                                                    name="birthDate"
+                                                    value={formData.birthDate}
+                                                    onChange={handleChange}
+                                                    style={{ colorScheme: 'dark' }}
+                                                    className="w-full h-11 bg-white/[0.05] border border-white/10 rounded-xl pl-9 pr-2.5 text-xs font-bold text-white focus:outline-none focus:border-electric-violet focus:ring-1 focus:ring-electric-violet/50 [&::-webkit-calendar-picker-indicator]:opacity-0 [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 [&::-webkit-calendar-picker-indicator]:w-full [&::-webkit-calendar-picker-indicator]:h-full [&::-webkit-calendar-picker-indicator]:cursor-pointer"
+                                                />
                                             </div>
-                                            <span className={`text-[13px] font-bold text-white text-right min-w-0 ${row.wrap ? 'leading-snug break-words' : 'whitespace-nowrap'}`}>
-                                                {row.value}
-                                            </span>
                                         </div>
-                                    );
-                                })}
-                            </div>
 
-                            <div className="flex items-start gap-2.5 px-3.5 py-2.5 rounded-2xl bg-indigo-500/10 border border-indigo-400/20">
-                                <Info size={14} className="text-indigo-300 shrink-0 mt-0.5" />
-                                <p className="text-[11px] text-slate-300 font-medium leading-snug">
-                                    To change or update your birth details, please log in to our website (<span className="text-indigo-300 font-bold">way2astro.com</span>).
-                                </p>
+                                        <div className="space-y-1">
+                                            <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider ml-1 block">Time of Birth</label>
+                                            <div className="relative">
+                                                <Clock size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-purple-400 pointer-events-none" />
+                                                <input
+                                                    type="time"
+                                                    name="birthTime"
+                                                    value={formData.birthTime}
+                                                    onChange={handleChange}
+                                                    style={{ colorScheme: 'dark' }}
+                                                    className="w-full h-11 bg-white/[0.05] border border-white/10 rounded-xl pl-9 pr-2.5 text-xs font-bold text-white focus:outline-none focus:border-electric-violet focus:ring-1 focus:ring-electric-violet/50 [&::-webkit-calendar-picker-indicator]:opacity-0 [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 [&::-webkit-calendar-picker-indicator]:w-full [&::-webkit-calendar-picker-indicator]:h-full [&::-webkit-calendar-picker-indicator]:cursor-pointer"
+                                                />
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div className="space-y-1">
+                                        <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider ml-1 flex items-center gap-1.5">
+                                            <MapPin size={12} className="text-emerald-400" /> Place of Birth
+                                        </label>
+                                        <LocationSearch
+                                            variant="compact"
+                                            showLeftIcon={true}
+                                            defaultValue={formData.birthPlace}
+                                            inputClassName="!h-11 !text-xs !font-bold !rounded-xl !bg-white/[0.05]"
+                                            onInputChange={(val) => setFormData(prev => ({
+                                                ...prev,
+                                                birthPlace: val,
+                                                lat: "",
+                                                lng: ""
+                                            }))}
+                                            onLocationSelect={(loc) => setFormData(prev => ({
+                                                ...prev,
+                                                birthPlace: loc.formattedAddress || '',
+                                                lat: loc.lat ?? '',
+                                                lng: loc.lng ?? '',
+                                                timezone: loc.timezone || 5.5
+                                            }))}
+                                            placeholder="Search birth city..."
+                                        />
+                                    </div>
+                                </div>
                             </div>
-                        </div>
+                        </>
                     )}
                 </div>
 

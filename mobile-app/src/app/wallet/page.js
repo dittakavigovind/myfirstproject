@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { Checkout } from 'capacitor-razorpay';
 import {
@@ -13,90 +13,146 @@ import { useAuth } from "@/context/AuthContext";
 import API from "@/lib/api";
 import { maskUserName } from "@/utils/maskUtils";
 import toast from "react-hot-toast";
+import {
+    getCachedWalletPlans,
+    fetchWalletPlans,
+    getCachedWalletTransactions,
+    fetchWalletTransactions,
+} from "@/lib/appCache";
+
+function groupTransactions(transactions = []) {
+    const grouped = transactions.reduce((acc, tx) => {
+        if (tx.referenceModel === 'Session' && tx.referenceId) {
+            const refId = typeof tx.referenceId === 'object' ? tx.referenceId._id : tx.referenceId;
+            const existing = acc.find(item => {
+                const itemRefId = typeof item.referenceId === 'object' ? item.referenceId._id : item.referenceId;
+                return item.referenceModel === 'Session' && itemRefId === refId && item.type === tx.type;
+            });
+
+            if (existing) {
+                existing.amount += tx.amount;
+                if (new Date(tx.createdAt) > new Date(existing.createdAt)) {
+                    existing.createdAt = tx.createdAt;
+                }
+                return acc;
+            }
+        }
+        acc.push({ ...tx });
+        return acc;
+    }, []);
+
+    grouped.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    return grouped;
+}
 
 export default function WalletPage() {
     const router = useRouter();
-    const { user, checkUser } = useAuth();
+    const { user, setUser, checkUser } = useAuth();
+    const userId = user?._id || user?.id || null;
+    const isGuest = Boolean(user?.isGuest);
+    const hasSyncedBalanceRef = useRef(false);
+
+    const initialPlans = getCachedWalletPlans();
+    const initialTransactions = getCachedWalletTransactions(userId);
+
     const [selectedPlan, setSelectedPlan] = useState(null);
-    const [history, setHistory] = useState([]);
-    const [loading, setLoading] = useState(true);
+    const [history, setHistory] = useState(() => initialTransactions ? groupTransactions(initialTransactions) : []);
+    const [historyError, setHistoryError] = useState(false);
+    const [loading, setLoading] = useState(() => Boolean(userId && !isGuest && initialTransactions === null));
     const [processing, setProcessing] = useState(false);
     const [toastMessage, setToastMessage] = useState('');
     const [showBreakdown, setShowBreakdown] = useState(false);
     const [customAmount, setCustomAmount] = useState('');
-    const [gstConfig, setGstConfig] = useState({ enabled: true, percentage: 18 });
+    const [gstConfig, setGstConfig] = useState(() => initialPlans?.gst || { enabled: true, percentage: 18 });
 
-    const [plans, setPlans] = useState([]);
+    const [plans, setPlans] = useState(() => initialPlans?.plans || []);
 
-    useEffect(() => {
-        if (user && !user.isGuest) {
-            fetchHistory();
-            if (checkUser) checkUser();
-        } else {
+    const fetchPlans = useCallback(async () => {
+        const data = await fetchWalletPlans();
+        if (data) {
+            setPlans(data.plans || []);
+            if (data.gst) setGstConfig(data.gst);
+        }
+    }, []);
+
+    const fetchHistory = useCallback(async () => {
+        if (!userId || isGuest) {
             setLoading(false);
+            return false;
         }
-        fetchPlans();
-    }, [user]);
-
-    const fetchPlans = async () => {
         try {
-            const res = await API.get('/wallet/plans');
-            if (res.data.success) {
-                setPlans(res.data.data);
-                if (res.data.gst) setGstConfig(res.data.gst);
+            const transactions = await fetchWalletTransactions(userId);
+            if (transactions) {
+                setHistory(groupTransactions(transactions));
+                setHistoryError(false);
+                return true;
             }
-        } catch (error) {
-            console.warn('Failed to fetch wallet plans:', error);
-        }
-    };
-
-
-
-    const fetchHistory = async () => {
-        try {
-            const res = await API.get('/wallet/transactions');
-            if (res.data.success) {
-                const grouped = res.data.transactions.reduce((acc, tx) => {
-                    if (tx.referenceModel === 'Session' && tx.referenceId) {
-                        const refId = typeof tx.referenceId === 'object' ? tx.referenceId._id : tx.referenceId;
-                        const existing = acc.find(item => {
-                            const itemRefId = typeof item.referenceId === 'object' ? item.referenceId._id : item.referenceId;
-                            return item.referenceModel === 'Session' && itemRefId === refId && item.type === tx.type;
-                        });
-                        
-                        if (existing) {
-                            existing.amount += tx.amount;
-                            if (new Date(tx.createdAt) > new Date(existing.createdAt)) {
-                                existing.createdAt = tx.createdAt;
-                            }
-                            return acc;
-                        }
-                    }
-                    acc.push({ ...tx });
-                    return acc;
-                }, []);
-                
-                grouped.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-                setHistory(grouped);
-            }
-        } catch (error) {
-            console.warn('Failed to fetch wallet history:', error);
+            setHistoryError(true);
+            return false;
         } finally {
             setLoading(false);
         }
-    };
+    }, [userId, isGuest]);
+
+    useEffect(() => {
+        fetchPlans();
+
+        if (userId && !isGuest) {
+            const cachedTx = getCachedWalletTransactions(userId);
+            if (cachedTx) {
+                setHistory(groupTransactions(cachedTx));
+                setLoading(false);
+            }
+            fetchHistory();
+
+            if (!hasSyncedBalanceRef.current) {
+                hasSyncedBalanceRef.current = true;
+                API.get('/wallet/balance', {
+                    silent: true,
+                    headers: { 'X-Silent-Error': 'true' }
+                }).then((res) => {
+                    if (res?.data?.success && typeof res.data.balance === 'number' && setUser) {
+                        setUser(prev => {
+                            if (!prev || prev.walletBalance === res.data.balance) return prev;
+                            return { ...prev, walletBalance: res.data.balance };
+                        });
+                    }
+                }).catch((err) => console.warn('Wallet balance sync warning:', err?.message || err));
+            }
+        } else {
+            setLoading(false);
+        }
+    }, [userId, isGuest, fetchPlans, fetchHistory, setUser]);
 
     const handleRefresh = async () => {
         setLoading(true);
+        setHistoryError(false);
         try {
-            await Promise.all([
+            const [historyOk] = await Promise.all([
                 fetchHistory(),
-                checkUser ? checkUser() : Promise.resolve()
+                fetchPlans(),
+                API.get('/wallet/balance', {
+                    silent: true,
+                    headers: { 'X-Silent-Error': 'true' }
+                }).then((res) => {
+                    if (res?.data?.success && typeof res.data.balance === 'number' && setUser) {
+                        setUser(prev => {
+                            if (!prev || prev.walletBalance === res.data.balance) return prev;
+                            return { ...prev, walletBalance: res.data.balance };
+                        });
+                    }
+                })
             ]);
-            toast.success("Refreshed successfully");
+            if (historyOk) {
+                toast.success("Refreshed successfully");
+            } else {
+                toast.error("Could not load transactions. Please try again.");
+            }
         } catch (error) {
-            console.error('Failed to refresh:', error);
+            console.warn('Failed to refresh:', error?.message || error);
             toast.error("Failed to refresh");
+        } finally {
+            setLoading(false);
         }
     };
 
@@ -347,6 +403,17 @@ export default function WalletPage() {
                 <div className="space-y-3">
                     {loading ? (
                         <div className="text-center text-slate-500 text-sm py-8">Loading history...</div>
+                    ) : historyError && history.length === 0 ? (
+                        <div className="text-center py-8 space-y-2.5">
+                            <p className="text-slate-400 text-sm">Could not load transactions right now.</p>
+                            <button
+                                type="button"
+                                onClick={handleRefresh}
+                                className="px-4 py-1.5 rounded-full bg-violet-500/15 hover:bg-violet-500/25 text-violet-300 border border-violet-500/30 text-xs font-bold active:scale-95 transition-all"
+                            >
+                                Retry
+                            </button>
+                        </div>
                     ) : history.length === 0 ? (
                         <div className="text-center text-slate-500 text-sm py-8">No transactions found.</div>
                     ) : (

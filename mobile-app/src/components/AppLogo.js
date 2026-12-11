@@ -1,32 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import api from "@/lib/api";
 import { getImageUrl } from "@/lib/utils";
+import { getCachedSiteSettings, fetchSiteSettings } from "@/lib/appCache";
 
 const FALLBACK_APP_ICON = "/icons/app-icon.webp";
-let cachedIconPromise = null;
-let cachedIconUrl = null;
 
-function fetchLiveAppIconUrl() {
-    if (cachedIconUrl) return Promise.resolve(cachedIconUrl);
-    if (!cachedIconPromise) {
-        cachedIconPromise = api
-            .get("/site-settings", {
-                silent: true,
-                headers: { "X-Silent-Error": "true" },
-            })
-            .then((res) => {
-                const rawUrl = res?.data?.settings?.mobileAppIconUrl;
-                if (rawUrl) {
-                    cachedIconUrl = getImageUrl(rawUrl);
-                    return cachedIconUrl;
-                }
-                return null;
-            })
-            .catch(() => null);
-    }
-    return cachedIconPromise;
+function resolveIconUrl(settings) {
+    return settings?.mobileAppIconUrl ? getImageUrl(settings.mobileAppIconUrl) : null;
 }
 
 export default function AppLogo({
@@ -36,15 +17,18 @@ export default function AppLogo({
     className = "w-full h-full object-cover",
     loading = "eager",
 }) {
-    const [src, setSrc] = useState(cachedIconUrl || FALLBACK_APP_ICON);
+    const [src, setSrc] = useState(() => resolveIconUrl(getCachedSiteSettings()) || FALLBACK_APP_ICON);
 
     useEffect(() => {
         let active = true;
-        fetchLiveAppIconUrl().then((liveUrl) => {
-            if (active && liveUrl) {
-                setSrc(liveUrl);
-            }
-        });
+        fetchSiteSettings()
+            .then((settings) => {
+                const liveUrl = resolveIconUrl(settings);
+                if (active && liveUrl) {
+                    setSrc(liveUrl);
+                }
+            })
+            .catch(() => {});
         return () => {
             active = false;
         };

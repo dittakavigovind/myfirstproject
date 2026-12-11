@@ -50,6 +50,11 @@ exports.getMobileSummary = async (req, res) => {
         const pConfig = await PricingConfig.findOne().lean();
         const globalFee = pConfig?.globalRates?.globalPlatformFee || 40;
 
+        const validAstroUserIds = await User.distinct('_id', {
+            role: 'astrologer',
+            isDeleted: { $ne: true }
+        });
+
         const [
             astroCountsAgg,
             activeSessionCounts,
@@ -62,6 +67,12 @@ exports.getMobileSummary = async (req, res) => {
             recentFirstLoginsRaw
         ] = await Promise.all([
             Astrologer.aggregate([
+                {
+                    $match: {
+                        userId: { $in: validAstroUserIds },
+                        isActive: { $ne: false }
+                    }
+                },
                 {
                     $group: {
                         _id: null,
@@ -221,17 +232,34 @@ exports.getMobileAstrologers = async (req, res) => {
         const filter = req.query.filter || 'all';
         const search = String(req.query.search || '').trim();
 
-        const query = {};
-        if (filter === 'online') query.isOnline = true;
-        else if (filter === 'busy') { query.isOnline = true; query.isBusy = true; }
-        else if (filter === 'offline') query.isOnline = false;
-        else if (filter === 'inactive') query.isActive = false;
+        const validAstroUserIds = await User.distinct('_id', {
+            role: 'astrologer',
+            isDeleted: { $ne: true }
+        });
+
+        const query = { userId: { $in: validAstroUserIds } };
+        if (filter === 'online') {
+            query.isActive = { $ne: false };
+            query.isOnline = true;
+        } else if (filter === 'busy') {
+            query.isActive = { $ne: false };
+            query.isOnline = true;
+            query.isBusy = true;
+        } else if (filter === 'offline') {
+            query.isActive = { $ne: false };
+            query.isOnline = false;
+        } else if (filter === 'inactive') {
+            query.isActive = false;
+        } else {
+            query.isActive = { $ne: false };
+        }
 
         if (search) {
             const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
             const regex = new RegExp(escaped, 'i');
             const matchingUsers = await User.find({
                 role: 'astrologer',
+                isDeleted: { $ne: true },
                 $or: [{ name: regex }, { phone: regex }, { mobileNumber: regex }, { email: regex }]
             }).select('_id').lean();
             const userIds = matchingUsers.map((u) => u._id);
@@ -255,13 +283,14 @@ exports.getMobileAstrologers = async (req, res) => {
                 .lean(),
             Astrologer.countDocuments(query),
             Astrologer.aggregate([
+                { $match: { userId: { $in: validAstroUserIds } } },
                 {
                     $group: {
                         _id: null,
-                        all: { $sum: 1 },
-                        online: { $sum: { $cond: ['$isOnline', 1, 0] } },
-                        busy: { $sum: { $cond: [{ $and: ['$isOnline', '$isBusy'] }, 1, 0] } },
-                        offline: { $sum: { $cond: [{ $not: '$isOnline' }, 1, 0] } },
+                        all: { $sum: { $cond: [{ $ne: ['$isActive', false] }, 1, 0] } },
+                        online: { $sum: { $cond: [{ $and: [{ $ne: ['$isActive', false] }, '$isOnline'] }, 1, 0] } },
+                        busy: { $sum: { $cond: [{ $and: [{ $ne: ['$isActive', false] }, '$isOnline', '$isBusy'] }, 1, 0] } },
+                        offline: { $sum: { $cond: [{ $and: [{ $ne: ['$isActive', false] }, { $not: '$isOnline' }] }, 1, 0] } },
                         inactive: { $sum: { $cond: [{ $eq: ['$isActive', false] }, 1, 0] } }
                     }
                 }

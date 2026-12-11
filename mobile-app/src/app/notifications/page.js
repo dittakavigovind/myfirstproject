@@ -1,65 +1,86 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Bell, Clock, CheckCircle2, X, ExternalLink, ChevronRight } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import api from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
+import {
+    getCachedNotifications,
+    setCachedNotifications,
+    fetchMyNotifications,
+} from "@/lib/appCache";
 
 export default function NotificationsPage() {
     const router = useRouter();
     const { user, setUser } = useAuth();
-    const [notifications, setNotifications] = useState([]);
-    const [loading, setLoading] = useState(true);
-    const [unreadCount, setUnreadCount] = useState(0);
+    const userId = user?._id || user?.id || null;
+    const isGuest = Boolean(user?.isGuest);
+
+    const initialNotifs = getCachedNotifications(userId);
+    const [notifications, setNotifications] = useState(() => initialNotifs?.notifications || []);
+    const [loading, setLoading] = useState(() => Boolean(userId && !isGuest && initialNotifs === null));
+    const [unreadCount, setUnreadCount] = useState(() => initialNotifs?.unreadCount || 0);
     const [selectedNotification, setSelectedNotification] = useState(null);
 
+    const fetchNotifications = useCallback(async ({ forceSpinner = false } = {}) => {
+        if (!userId || isGuest) {
+            setLoading(false);
+            return;
+        }
+        if (forceSpinner && notifications.length === 0) {
+            setLoading(true);
+        }
+        try {
+            const result = await fetchMyNotifications(userId);
+            if (result) {
+                setNotifications(result.notifications);
+                setUnreadCount(result.unreadCount);
+                if (setUser) {
+                    setUser(prev => {
+                        if (!prev || prev.unreadNotifications === result.unreadCount) return prev;
+                        return { ...prev, unreadNotifications: result.unreadCount };
+                    });
+                }
+            }
+        } finally {
+            setLoading(false);
+        }
+    }, [userId, isGuest, setUser]);
+
     useEffect(() => {
-        if (user?._id && !user.isGuest) {
+        if (userId && !isGuest) {
+            const cached = getCachedNotifications(userId);
+            if (cached) {
+                setNotifications(cached.notifications);
+                setUnreadCount(cached.unreadCount);
+                setLoading(false);
+            }
             fetchNotifications();
         } else {
             setLoading(false);
             setNotifications([]);
         }
-    }, [user?._id, user?.isGuest]);
-
-    const fetchNotifications = async () => {
-        if (!user || user.isGuest) {
-            setLoading(false);
-            return;
-        }
-        try {
-            setLoading(true);
-            const res = await api.get("/notifications/my");
-            if (res.data.success) {
-                setNotifications(res.data.notifications || []);
-                setUnreadCount(res.data.unreadCount || 0);
-                if (setUser) {
-                    setUser(prev => {
-                        if (!prev || prev.unreadNotifications === res.data.unreadCount) return prev;
-                        return { ...prev, unreadNotifications: res.data.unreadCount || 0 };
-                    });
-                }
-            }
-        } catch (error) {
-            console.warn("Notice: Failed to fetch notifications:", error);
-        } finally {
-            setLoading(false);
-        }
-    };
+    }, [userId, isGuest, fetchNotifications]);
 
     const markAsRead = async (id) => {
         try {
-            const res = await api.put(`/notifications/${id}/read`);
+            const res = await api.put(`/notifications/${id}/read`, null, {
+                silent: true,
+                headers: { 'X-Silent-Error': 'true' }
+            });
             if (res.data.success) {
-                setNotifications(prev =>
-                    prev.map(n => n._id === id ? { ...n, readBy: [...(n.readBy || []), user?._id] } : n)
-                );
+                const nextUnread = Math.max(0, unreadCount - 1);
+                setNotifications(prev => {
+                    const updated = prev.map(n => n._id === id ? { ...n, readBy: [...(n.readBy || []), userId] } : n);
+                    setCachedNotifications(userId, updated, nextUnread);
+                    return updated;
+                });
                 setSelectedNotification(prev =>
-                    prev && prev._id === id ? { ...prev, readBy: [...(prev.readBy || []), user?._id] } : prev
+                    prev && prev._id === id ? { ...prev, readBy: [...(prev.readBy || []), userId] } : prev
                 );
-                setUnreadCount(prev => Math.max(0, prev - 1));
+                setUnreadCount(nextUnread);
                 if (setUser) {
                     setUser(prevUser => prevUser ? {
                         ...prevUser,
@@ -68,7 +89,7 @@ export default function NotificationsPage() {
                 }
             }
         } catch (error) {
-            console.error("Error marking notification as read:", error);
+            console.warn("Notice: Failed to mark notification as read:", error?.message || error);
         }
     };
 

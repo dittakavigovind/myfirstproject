@@ -1,6 +1,11 @@
 const SiteSettings = require('../models/SiteSettings');
 const axios = require('axios');
 const { triggerDeployment } = require('../services/deploymentService');
+const {
+    getCachedSiteSettings,
+    setCachedSiteSettings,
+    invalidateSiteSettingsCache,
+} = require('../utils/configCache');
 
 const defaultServices = [
     { id: 'chat', title: 'Chat', desc: 'First Free', icon: 'MessageCircle', color: 'blue', href: '/chat-with-astrologer', order: 1 },
@@ -30,6 +35,11 @@ const defaultServices = [
 // @access  Public
 exports.getSiteSettings = async (req, res) => {
     try {
+        const cached = getCachedSiteSettings();
+        if (cached) {
+            return res.json({ success: true, settings: cached });
+        }
+
         // Find the first document, or create one if it doesn't exist
         let settings = await SiteSettings.findOne();
 
@@ -89,6 +99,7 @@ exports.getSiteSettings = async (req, res) => {
             panchangSharePromo: rawSettings.panchangSharePromo || ''
         };
 
+        setCachedSiteSettings(settingsResponse);
         res.json({ success: true, settings: settingsResponse });
     } catch (error) {
         console.error("getSiteSettings Error Details:", error);
@@ -208,6 +219,7 @@ exports.updateSiteSettings = async (req, res) => {
         settings.updatedBy = req.user._id;
 
         await settings.save();
+        invalidateSiteSettingsCache();
 
         // Trigger Cloudflare deployment to reflect new site settings in static frontend
         triggerDeployment();

@@ -220,12 +220,13 @@ exports.getAstrologers = async (req, res) => {
         let astrologers = await Astrologer.find(query)
             .sort({ isPinned: -1, pinOrder: 1 })
             .populate('userId', 'name role email phone missedSessions tdsPercentage pgPercentage lastLogin lastOnlineAt') // Populate name, role, email, phone, missedSessions, tds, pg, lastLogin, lastOnlineAt from User model
-            .select('userId displayName bio isVerified verificationStatus skills languages charges rating image experienceYears gender gallery isOnline isChatOnline isVoiceOnline isVideoOnline isBusy isActive slug location createdAt badgeText isPinned pinOrder pinStartTime pinEndTime features followersCount fakeFollowers commissionRate warningCount violationDetails lastOnlineAt lastLogin');
+            .select('userId displayName bio isVerified verificationStatus skills languages charges rating image experienceYears gender gallery isOnline isChatOnline isVoiceOnline isVideoOnline isBusy isActive slug location createdAt badgeText isPinned pinOrder pinStartTime pinEndTime features followersCount fakeFollowers commissionRate warningCount violationDetails lastOnlineAt lastLogin')
+            .lean();
 
         // Filter out those where userId is null (User deleted) or role is NOT 'astrologer'
         astrologers = astrologers.filter(astro => astro.userId && astro.userId.role === 'astrologer');
 
-        // Self-heal stale isOnline=true records where no consultation channel has been active for >60s
+        // Self-heal stale isOnline=true records in the background without blocking the response
         const staleCutoff = Date.now() - 60 * 1000;
         const staleDocs = astrologers.filter(astro =>
             astro.isOnline &&
@@ -235,17 +236,16 @@ exports.getAstrologers = async (req, res) => {
         if (staleDocs.length > 0) {
             const staleAstroIds = staleDocs.map(a => a._id);
             const staleUserIds = staleDocs.map(a => a.userId?._id || a.userId).filter(Boolean);
-            await Promise.all([
+            Promise.all([
                 Astrologer.updateMany({ _id: { $in: staleAstroIds } }, { $set: { isOnline: false } }),
                 staleUserIds.length > 0 ? User.updateMany({ _id: { $in: staleUserIds } }, { $set: { isOnline: false } }) : Promise.resolve()
             ]).catch(err => console.warn('Self-heal stale isOnline warning:', err));
         }
 
-        const normalizedAstrologers = astrologers.map(astro => {
-            const obj = astro.toObject ? astro.toObject() : { ...astro };
-            obj.isOnline = hasActiveService(obj);
-            return obj;
-        });
+        const normalizedAstrologers = astrologers.map(astro => ({
+            ...astro,
+            isOnline: hasActiveService(astro)
+        }));
 
         res.json({ success: true, data: normalizedAstrologers });
     } catch (error) {
@@ -1495,6 +1495,8 @@ exports.addAstrologerOption = async (req, res) => {
         settings[field].push(trimmedValue);
         settings.updatedBy = req.user._id;
         await settings.save();
+        const { invalidateSiteSettingsCache } = require('../utils/configCache');
+        invalidateSiteSettingsCache();
 
         const updatedOptions = await fetchMergedAstrologerOptions();
         res.status(201).json({

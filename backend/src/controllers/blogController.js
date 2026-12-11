@@ -128,12 +128,17 @@ exports.getPosts = async (req, res) => {
         }
 
         let queryBuilder = BlogPost.find(query).sort(sort);
+        if (req.query.summary === 'true') {
+            queryBuilder = queryBuilder.select('-content -faqs -seo');
+        }
         if (limit > 0) {
             queryBuilder = queryBuilder.skip(skip).limit(limit);
         }
 
-        const posts = await queryBuilder;
-        const total = await BlogPost.countDocuments(query);
+        const [posts, total] = await Promise.all([
+            queryBuilder.lean(),
+            BlogPost.countDocuments(query)
+        ]);
 
         res.json({
             success: true,

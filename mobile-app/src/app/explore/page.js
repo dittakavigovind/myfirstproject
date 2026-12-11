@@ -1,27 +1,37 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import CosmicCard from "@/components/CosmicCard";
 import FilterModal from "@/components/FilterModal";
 import { Search, Filter, Award, MessageCircle, Phone, X, Star, Check } from "lucide-react";
-import api from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import { useConsultation } from "@/hooks/useConsultation";
 import { useSocket } from "@/context/SocketContext";
 import { getImageUrl } from "@/lib/utils";
+import {
+    getCachedAstrologers,
+    fetchAstrologersList,
+    getCachedFollowingIds,
+    fetchFollowingIds,
+    getCachedSessionCounts,
+    fetchSessionCounts,
+} from "@/lib/appCache";
 
 export default function Explore() {
     const router = useRouter();
     const { user, loading: authLoading } = useAuth();
+    const userId = user?._id || user?.id || null;
+    const userRole = user?.role || null;
+    const isGuest = Boolean(user?.isGuest);
     const { socket } = useSocket();
     const { startChat, startCall, loading: initiating, error: consultError } = useConsultation();
-    const [astrologers, setAstrologers] = useState([]);
-    const [loading, setLoading] = useState(true);
+    const [astrologers, setAstrologers] = useState(() => getCachedAstrologers() || []);
+    const [loading, setLoading] = useState(() => getCachedAstrologers() === null);
     const [searchQuery, setSearchQuery] = useState("");
     const [selectedFilter, setSelectedFilter] = useState("All");
-    const [followingIds, setFollowingIds] = useState([]);
-    const [sessionCounts, setSessionCounts] = useState({});
+    const [followingIds, setFollowingIds] = useState(() => getCachedFollowingIds(userId) || []);
+    const [sessionCounts, setSessionCounts] = useState(() => getCachedSessionCounts(userId) || {});
     const [isFilterModalOpen, setIsFilterModalOpen] = useState(false);
     const [advancedFilters, setAdvancedFilters] = useState({
         sortBy: "Popularity",
@@ -33,87 +43,77 @@ export default function Explore() {
     
 
 
+    const fetchAstrologers = useCallback(async () => {
+        try {
+            const data = await fetchAstrologersList();
+            if (data) setAstrologers(data);
+        } catch (error) {
+            console.warn("Failed to fetch astrologers", error?.message || error);
+        } finally {
+            setLoading(false);
+        }
+    }, []);
+
+    const fetchAstrologersSilent = useCallback(async () => {
+        try {
+            const data = await fetchAstrologersList();
+            if (data) {
+                setAstrologers(data);
+            }
+        } catch (error) {
+            console.warn("Silent status poll failed", error?.message || error);
+        }
+    }, []);
+
     useEffect(() => {
-        if (!authLoading && user?.role === 'astrologer') {
+        if (!authLoading && userRole === 'astrologer') {
             router.replace("/");
             return;
         }
         fetchAstrologers();
-
-        if (socket) {
-            const handleStatusChange = (data) => {
-                setAstrologers((prev) => 
-                    prev.map(astro => 
-                        astro._id === data.astrologerId ? { ...astro, ...data } : astro
-                    )
-                );
-            };
-            socket.on("astrologer_status_changed", handleStatusChange);
-            return () => {
-                socket.off("astrologer_status_changed", handleStatusChange);
-            };
-        }
-    }, [user, authLoading, socket]);
+    }, [userId, userRole, authLoading, router, fetchAstrologers]);
 
     useEffect(() => {
-        if (user && user.role !== 'astrologer' && !user.isGuest) {
+        if (!socket) return;
+        const handleStatusChange = (data) => {
+            setAstrologers((prev) =>
+                prev.map(astro =>
+                    astro._id === data.astrologerId ? { ...astro, ...data } : astro
+                )
+            );
+        };
+        socket.on("astrologer_status_changed", handleStatusChange);
+        return () => {
+            socket.off("astrologer_status_changed", handleStatusChange);
+        };
+    }, [socket]);
+
+    useEffect(() => {
+        if (userId && userRole !== 'astrologer' && !isGuest) {
+            const cachedFollowing = getCachedFollowingIds(userId);
+            if (cachedFollowing) setFollowingIds(cachedFollowing);
+
+            const cachedCounts = getCachedSessionCounts(userId);
+            if (cachedCounts) setSessionCounts(cachedCounts);
+
             const pollInterval = setInterval(() => {
                 if (typeof document !== "undefined" && document.hidden) return;
                 fetchAstrologersSilent();
             }, 15000);
             
             // Fetch following list
-            api.get("/users/following", { headers: { 'X-Silent-Error': 'true' }, silent: true }).then(res => {
-                if (res.data && res.data.success && res.data.following) {
-                    setFollowingIds(res.data.following.map(a => a._id || a.id));
-                }
+            fetchFollowingIds(userId).then(ids => {
+                if (ids) setFollowingIds(ids);
             }).catch(err => console.warn("Failed to fetch following", err));
 
             // Fetch chat history for most interacted
-            api.get("/chat/history", { headers: { 'X-Silent-Error': 'true' }, silent: true }).then(res => {
-                if (res.data && res.data.success && res.data.sessions) {
-                    const counts = {};
-                    res.data.sessions.forEach(session => {
-                        const astroId = session.astrologerId?._id || session.astrologerId;
-                        if (astroId) {
-                            counts[astroId] = (counts[astroId] || 0) + 1;
-                        }
-                    });
-                    setSessionCounts(counts);
-                }
+            fetchSessionCounts(userId).then(counts => {
+                if (counts) setSessionCounts(counts);
             }).catch(err => console.warn("Failed to fetch chat history", err));
 
             return () => clearInterval(pollInterval);
         }
-    }, [user]);
-
-    const fetchAstrologers = async () => {
-        try {
-            const { data } = await api.get("/astro/astrologers", {
-                headers: { 'X-Silent-Error': 'true' },
-                silent: true
-            });
-            setAstrologers(data.data || []);
-        } catch (error) {
-            console.error("Failed to fetch astrologers", error);
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    const fetchAstrologersSilent = async () => {
-        try {
-            const { data } = await api.get("/astro/astrologers", {
-                headers: { 'X-Silent-Error': 'true' },
-                silent: true
-            });
-            if (data && data.success) {
-                setAstrologers(data.data || []);
-            }
-        } catch (error) {
-            console.error("Silent status poll failed", error);
-        }
-    };
+    }, [userId, userRole, isGuest, fetchAstrologersSilent]);
 
     const availableSkills = useMemo(() => {
         const skills = new Set();
