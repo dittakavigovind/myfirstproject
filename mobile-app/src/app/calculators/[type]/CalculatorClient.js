@@ -585,6 +585,66 @@ const getLocalFormattedDateTime = (d = new Date()) => {
     };
 };
 
+// Format live clock time for a target city's timezone (IANA string or numeric UTC offset)
+const formatCityClockLabel = (timezone, now = new Date()) => {
+    try {
+        const localDate = getLocalFormattedDateTime(now).dateStr;
+        if (typeof timezone === 'string' && timezone.includes('/')) {
+            const timeLabel = new Intl.DateTimeFormat([], {
+                timeZone: timezone,
+                hour: '2-digit',
+                minute: '2-digit',
+                hour12: true
+            }).format(now);
+            const cityDate = new Intl.DateTimeFormat('en-CA', {
+                timeZone: timezone,
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit'
+            }).format(now);
+            if (cityDate === localDate) return `${timeLabel} • Today`;
+            const dayLabel = new Intl.DateTimeFormat([], {
+                timeZone: timezone,
+                month: 'short',
+                day: 'numeric'
+            }).format(now);
+            return `${timeLabel} • ${dayLabel}`;
+        }
+
+        const offsetHours = Number(timezone);
+        if (Number.isFinite(offsetHours)) {
+            const shifted = new Date(now.getTime() + offsetHours * 3600000);
+            const h24 = shifted.getUTCHours();
+            const mins = String(shifted.getUTCMinutes()).padStart(2, '0');
+            const ampm = h24 >= 12 ? 'PM' : 'AM';
+            const h12 = String(h24 % 12 || 12).padStart(2, '0');
+            const y = shifted.getUTCFullYear();
+            const m = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+            const d = String(shifted.getUTCDate()).padStart(2, '0');
+            const cityDate = `${y}-${m}-${d}`;
+            if (cityDate === localDate) return `${h12}:${mins} ${ampm} • Today`;
+            const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+            return `${h12}:${mins} ${ampm} • ${months[shifted.getUTCMonth()]} ${shifted.getUTCDate()}`;
+        }
+    } catch (_) {
+        // Fall through to device clock on invalid timezone
+    }
+    return `${now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} • Today`;
+};
+
+// Extract Sidereal Rising Ascendant (Lagna) metadata from kundli API result
+const getGocharAscendantInfo = (resData) => {
+    const rawLon = resData?.houses?.ascendant ?? resData?.planets?.Ascendant?.longitude;
+    if (rawLon === undefined || rawLon === null || Number.isNaN(Number(rawLon))) return null;
+    const normalizedLon = ((Number(rawLon) % 360) + 360) % 360;
+    const signNum = Math.floor(normalizedLon / 30) + 1;
+    const signName = SIGNS[signNum - 1] || 'Aries';
+    const degInSign = normalizedLon % 30;
+    const deg = Math.floor(degInSign);
+    const min = Math.floor((degInSign % 1) * 60);
+    return { normalizedLon, signNum, signName, degInSign, deg, min };
+};
+
 // Precise Time Parser for Choghadiya & Hora Slot Detection (Matching Web Logic)
 const parseMuhuratTime = (str, referenceDate = new Date()) => {
     if (!str) return null;
@@ -775,30 +835,76 @@ export default function CalculatorClient({ type: propType }) {
         }
     }, [type, result?.sun]);
 
-    // Gochar fetch using local calendar date & local clock time (FIXES UTC MISMATCH)
-    const fetchLiveGochar = async (customLoc) => {
+    // Gochar fetch using target location's real-time clock/timezone (or current instant)
+    const fetchLiveGochar = async (customLoc, { notifySuccess = false } = {}) => {
+        const targetLoc = customLoc || gocharLocation;
+        if (targetLoc?.lat === null || targetLoc?.lat === undefined || targetLoc?.lng === null || targetLoc?.lng === undefined) {
+            return;
+        }
+
         setLoading(true);
         try {
-            const { dateStr, timeStr } = getLocalFormattedDateTime();
-            const targetLoc = customLoc || gocharLocation;
+            const now = new Date();
+            let dateStr;
+            let timeStr;
+            let tzValue;
 
-            const res = await api.post("/astro/kundli", {
+            if (typeof targetLoc.timezone === 'string' && targetLoc.timezone.includes('/')) {
+                try {
+                    dateStr = new Intl.DateTimeFormat('en-CA', { timeZone: targetLoc.timezone }).format(now);
+                    timeStr = new Intl.DateTimeFormat('en-GB', {
+                        timeZone: targetLoc.timezone,
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        hourCycle: 'h23'
+                    }).format(now);
+                    tzValue = targetLoc.timezone;
+                } catch {
+                    const local = getLocalFormattedDateTime();
+                    dateStr = local.dateStr;
+                    timeStr = local.timeStr;
+                    tzValue = -now.getTimezoneOffset() / 60;
+                }
+            } else {
+                const local = getLocalFormattedDateTime();
+                dateStr = local.dateStr;
+                timeStr = local.timeStr;
+                tzValue = -now.getTimezoneOffset() / 60;
+            }
+
+            const payload = {
                 date: dateStr,
                 time: timeStr,
                 lat: targetLoc.lat,
                 lng: targetLoc.lng,
-                timezone: typeof targetLoc.timezone === 'number' ? targetLoc.timezone : 5.5,
+                timezone: tzValue,
                 name: "Current Transit",
                 gender: "male"
-            });
+            };
+
+            let res;
+            try {
+                res = await api.post("/astro/kundli", payload, {
+                    timeout: 20000,
+                    silent: true,
+                    headers: { 'X-Silent-Error': 'true' }
+                });
+            } catch (firstErr) {
+                const isTransient = firstErr?.code === 'ECONNABORTED' || firstErr?.code === 'ERR_NETWORK' || firstErr?.message === 'Network Error';
+                if (!isTransient) throw firstErr;
+                res = await api.post("/astro/kundli", payload, { timeout: 20000 });
+            }
 
             if (res.data?.success) {
                 setResult(res.data.data);
+                if (notifySuccess && targetLoc.place) {
+                    toast.success(`Updated Gochar for ${targetLoc.place.split(',')[0]}`);
+                }
             } else {
                 toast.error("Failed to load real-time planetary positions.");
             }
         } catch (err) {
-            console.error("Live Gochar Fetch Error:", err);
+            console.warn("Live Gochar Fetch Error:", err?.message || err);
             toast.error("Failed to load live transit data.");
         } finally {
             setLoading(false);
@@ -806,15 +912,17 @@ export default function CalculatorClient({ type: propType }) {
     };
 
     const handleGocharLocationSelect = (loc) => {
+        if (!loc || loc.lat === null || loc.lat === undefined || loc.lng === null || loc.lng === undefined) {
+            return;
+        }
         const newLoc = {
-            place: loc.formattedAddress,
+            place: loc.formattedAddress || "",
             lat: loc.lat,
             lng: loc.lng,
-            timezone: 5.5
+            timezone: loc.timezone || 5.5
         };
         setGocharLocation(newLoc);
-        fetchLiveGochar(newLoc);
-        toast.success(`Updated Gochar for ${newLoc.place.split(',')[0]}`);
+        fetchLiveGochar(newLoc, { notifySuccess: true });
     };
 
     // Dedicated Muhurat fetch for Choghadiya & Hora (NO BIRTH FORM, PROPER IANA TIMEZONE)
@@ -826,7 +934,7 @@ export default function CalculatorClient({ type: propType }) {
                 date: muhuratDate,
                 lat: targetLoc.lat || 28.6139,
                 lng: targetLoc.lng || 77.2090,
-                timezone: "Asia/Kolkata"
+                timezone: targetLoc.timezone || "Asia/Kolkata"
             });
 
             if (res.data?.success && res.data?.data?.panchang) {
@@ -843,15 +951,20 @@ export default function CalculatorClient({ type: propType }) {
     };
 
     const handleMuhuratLocationSelect = (loc) => {
+        if (!loc || loc.lat === null || loc.lat === undefined || loc.lng === null || loc.lng === undefined) {
+            return;
+        }
         const newLoc = {
-            place: loc.formattedAddress,
+            place: loc.formattedAddress || "",
             lat: loc.lat,
             lng: loc.lng,
-            timezone: "Asia/Kolkata"
+            timezone: loc.timezone || "Asia/Kolkata"
         };
         setMuhuratLocation(newLoc);
         fetchMuhuratData(newLoc);
-        toast.success(`Updated Muhurat for ${newLoc.place.split(',')[0]}`);
+        if (newLoc.place) {
+            toast.success(`Updated Muhurat for ${newLoc.place.split(',')[0]}`);
+        }
     };
 
     const handleLocationSelect = (details) => {
@@ -1450,7 +1563,7 @@ export default function CalculatorClient({ type: propType }) {
                                 </span>
                             </div>
                             <span className="text-[11px] text-slate-400 font-medium">
-                                {new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} • Today
+                                {formatCityClockLabel(gocharLocation.timezone)}
                             </span>
                         </div>
 
@@ -1465,9 +1578,20 @@ export default function CalculatorClient({ type: propType }) {
                                 placeholder="Search city for local sky positions..."
                             />
                             {gocharLocation.place && (
-                                <p className="text-[10px] text-emerald-400 font-bold flex items-center gap-1 pt-0.5">
-                                    <CheckCircle2 size={12} /> {gocharLocation.place}
-                                </p>
+                                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                                    <p className="text-[10px] text-emerald-400 font-bold flex items-center gap-1">
+                                        <CheckCircle2 size={12} /> {gocharLocation.place}
+                                    </p>
+                                    {(() => {
+                                        const ascInfo = getGocharAscendantInfo(result);
+                                        if (!ascInfo) return null;
+                                        return (
+                                            <span className="text-[10px] font-bold text-amber-300 bg-amber-500/10 border border-amber-400/25 px-2 py-0.5 rounded-full">
+                                                Lagna: {ZODIAC_SYMBOLS[ascInfo.signName]} {ascInfo.signName} {ascInfo.deg}° {ascInfo.min}&apos;
+                                            </span>
+                                        );
+                                    })()}
+                                </div>
                             )}
                         </div>
 
@@ -1504,7 +1628,10 @@ export default function CalculatorClient({ type: propType }) {
                         <div className="space-y-4">
                             {/* 1. SOLAR COSMOS VIEW (PLANETS IN UNIVERSE WITH NAMES & POSITIONS) */}
                             {gocharViewMode === "cosmos" && (
-                                <CosmicSolarUniverse planets={result.planets} />
+                                <CosmicSolarUniverse
+                                    planets={result.planets}
+                                    ascendantDeg={result.houses?.ascendant}
+                                />
                             )}
 
                             {/* 2. VEDIC CHART VIEW (NORTH & SOUTH INDIAN STYLES) */}
@@ -1540,13 +1667,20 @@ export default function CalculatorClient({ type: propType }) {
                                     </div>
 
                                     <div className="w-full max-w-[340px] mx-auto py-2">
-                                        <KundliChart
-                                            planets={result.planets}
-                                            ascendantSign={result.planets?.Ascendant?.sign || result.houses?.[0]?.sign || 1}
-                                            style={chartStyle}
-                                            smallMode={true}
-                                            chartLanguage="English"
-                                        />
+                                        {(() => {
+                                            const ascInfo = getGocharAscendantInfo(result);
+                                            const resolvedAscSign = ascInfo?.signNum || result.planets?.Ascendant?.sign || result.houses?.[0]?.sign || 1;
+                                            return (
+                                                <KundliChart
+                                                    planets={result.planets}
+                                                    ascendantSign={resolvedAscSign}
+                                                    ascendantDegree={ascInfo?.degInSign}
+                                                    style={chartStyle}
+                                                    smallMode={true}
+                                                    chartLanguage="English"
+                                                />
+                                            );
+                                        })()}
                                     </div>
 
                                     <p className="text-[10px] text-slate-400 text-center">
@@ -1566,6 +1700,38 @@ export default function CalculatorClient({ type: propType }) {
                                         <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Motion</span>
                                     </div>
                                     <div className="space-y-2">
+                                        {(() => {
+                                            const ascInfo = getGocharAscendantInfo(result);
+                                            if (!ascInfo) return null;
+                                            return (
+                                                <div className="p-2.5 rounded-2xl bg-emerald-500/[0.07] border border-emerald-400/25 flex items-center justify-between">
+                                                    <div className="flex items-center gap-2.5">
+                                                        <div className="w-8 h-8 rounded-xl flex items-center justify-center font-black text-xs border bg-emerald-500/20 text-emerald-300 border-emerald-400/40">
+                                                            As
+                                                        </div>
+                                                        <div>
+                                                            <span className="text-xs font-bold text-white block">Ascendant (Lagna)</span>
+                                                            <span className="text-[10px] text-emerald-300 font-medium block">
+                                                                {ZODIAC_SYMBOLS[ascInfo.signName]} {ascInfo.signName} • House 1
+                                                            </span>
+                                                        </div>
+                                                    </div>
+
+                                                    <div className="text-center">
+                                                        <span className="text-xs font-mono font-bold text-amber-300">
+                                                            {ascInfo.deg}° {ascInfo.min}&apos;
+                                                        </span>
+                                                        <span className="text-[8px] text-slate-500 uppercase block font-semibold">Degree</span>
+                                                    </div>
+
+                                                    <div>
+                                                        <span className="text-[9px] font-extrabold uppercase px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                                                            Rising
+                                                        </span>
+                                                    </div>
+                                                </div>
+                                            );
+                                        })()}
                                         {Object.entries(result.planets).map(([pName, pData]) => {
                                             if (pName === 'Ascendant' || pName === 'As') return null;
                                             const signName = SIGNS[pData.sign - 1] || 'Aries';
@@ -1584,7 +1750,7 @@ export default function CalculatorClient({ type: propType }) {
                                                         <div>
                                                             <span className="text-xs font-bold text-white block">{pName}</span>
                                                             <span className="text-[10px] text-slate-400 font-medium block">
-                                                                {ZODIAC_SYMBOLS[signName]} {signName}
+                                                                {ZODIAC_SYMBOLS[signName]} {signName}{pData.house ? ` • House ${pData.house}` : ''}
                                                             </span>
                                                         </div>
                                                     </div>
@@ -1633,7 +1799,20 @@ export default function CalculatorClient({ type: propType }) {
                                 <RefreshCw size={14} /> Refresh Live Positions
                             </button>
                         </div>
-                    ) : null}
+                    ) : (
+                        <CosmicCard noHover className="p-6 text-center space-y-3">
+                            <p className="text-xs font-medium text-slate-300">
+                                Unable to load live planetary positions right now.
+                            </p>
+                            <button
+                                type="button"
+                                onClick={() => fetchLiveGochar()}
+                                className="px-4 py-2 rounded-xl bg-electric-violet/20 hover:bg-electric-violet/30 border border-electric-violet/40 text-violet-200 font-bold text-xs inline-flex items-center gap-1.5 active:scale-95 transition-all"
+                            >
+                                <RefreshCw size={13} /> Retry Live Transit
+                            </button>
+                        </CosmicCard>
+                    )}
                 </div>
             ) : (type === "choghadiya" || type === "hora-muhurat") ? (
                 /* ============================================================== */

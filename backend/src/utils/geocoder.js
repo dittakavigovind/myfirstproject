@@ -2,8 +2,32 @@ const axios = require('axios');
 const https = require('https');
 
 const agent = new https.Agent({
-    family: 4
+    family: 4,
+    keepAlive: true
 });
+
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const MAX_CACHE_ENTRIES = 500;
+const geocodeCache = new Map();
+const searchCache = new Map();
+
+function getMapCache(cache, key) {
+    const entry = cache.get(key);
+    if (!entry) return null;
+    if (Date.now() - entry.ts > CACHE_TTL_MS) {
+        cache.delete(key);
+        return null;
+    }
+    return entry.data;
+}
+
+function setMapCache(cache, key, data) {
+    if (cache.size >= MAX_CACHE_ENTRIES) {
+        const oldestKey = cache.keys().next().value;
+        if (oldestKey !== undefined) cache.delete(oldestKey);
+    }
+    cache.set(key, { data, ts: Date.now() });
+}
 
 /**
  * Geocode Place Name to Coordinates and Timezone
@@ -28,6 +52,12 @@ const geocodePlace = async (placeName, targetCountry = null, place_id = null) =>
             };
         }
 
+        const cacheKey = `${place_id || placeName.trim().toLowerCase()}|${targetCountry || ''}`;
+        const cachedGeo = getMapCache(geocodeCache, cacheKey);
+        if (cachedGeo) {
+            return cachedGeo;
+        }
+
         // 1. Get Lat/Lng
         let geoUrl = `https://maps.googleapis.com/maps/api/geocode/json?key=${apiKey}`;
         if (place_id) {
@@ -40,7 +70,7 @@ const geocodePlace = async (placeName, targetCountry = null, place_id = null) =>
             // throw the expected "Delivery only to India" error instead of ZERO_RESULTS.
         }
 
-        const geoRes = await axios.get(geoUrl, { httpsAgent: agent });
+        const geoRes = await axios.get(geoUrl, { httpsAgent: agent, timeout: 6000 });
 
         if (geoRes.data.status !== 'OK') {
             throw new Error(`Geocoding Failed: ${geoRes.data.status}`);
@@ -94,7 +124,7 @@ const geocodePlace = async (placeName, targetCountry = null, place_id = null) =>
         // Timestamp is required for timezone offset (DST awareness)
         const timestamp = Math.floor(Date.now() / 1000);
         const tzUrl = `https://maps.googleapis.com/maps/api/timezone/json?location=${lat},${lng}&timestamp=${timestamp}&key=${apiKey}`;
-        const tzRes = await axios.get(tzUrl, { httpsAgent: agent });
+        const tzRes = await axios.get(tzUrl, { httpsAgent: agent, timeout: 6000 });
 
         if (tzRes.data.status !== 'OK') {
             throw new Error(`Timezone Failed: ${tzRes.data.status}`);
@@ -103,7 +133,7 @@ const geocodePlace = async (placeName, targetCountry = null, place_id = null) =>
         // We want the Timezone ID string for strict moment-timezone handling
         const timezone = tzRes.data.timeZoneId || "UTC";
 
-        return {
+        const result = {
             lat,
             lng,
             timezone,
@@ -113,6 +143,8 @@ const geocodePlace = async (placeName, targetCountry = null, place_id = null) =>
             country: resCountry,
             pincode
         };
+        setMapCache(geocodeCache, cacheKey, result);
+        return result;
 
     } catch (error) {
         console.error('Geocoding Service Error:', error.message);
@@ -144,6 +176,12 @@ const searchPlaces = async (query, targetCountry = null) => {
         const apiKey = process.env.GOOGLE_MAPS_API_KEY;
         if (!apiKey) return [];
 
+        const searchKey = `${query.trim().toLowerCase()}|${targetCountry || ''}`;
+        const cachedSearch = getMapCache(searchCache, searchKey);
+        if (cachedSearch) {
+            return cachedSearch;
+        }
+
         let url = `https://maps.googleapis.com/maps/api/place/autocomplete/json?input=${encodeURIComponent(query)}&key=${apiKey}`;
         if (targetCountry) {
             url += `&components=country:${targetCountry}`;
@@ -158,10 +196,12 @@ const searchPlaces = async (query, targetCountry = null) => {
                     httpsAgent: agent
                 });
                 if (res.data.status === 'OK') {
-                    return res.data.predictions.map(p => ({
+                    const predictions = res.data.predictions.map(p => ({
                         description: p.description,
                         place_id: p.place_id
                     }));
+                    setMapCache(searchCache, searchKey, predictions);
+                    return predictions;
                 }
                 break; // If status is not OK but no network error, don't retry
             } catch (err) {

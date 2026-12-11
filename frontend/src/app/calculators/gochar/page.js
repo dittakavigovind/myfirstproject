@@ -29,17 +29,79 @@ export default function TransitPage() {
         timezone: 5.5
     });
 
+    const getDateTimeForLocation = (timezone, now = new Date()) => {
+        try {
+            if (typeof timezone === 'string' && timezone.includes('/')) {
+                const parts = new Intl.DateTimeFormat('en-CA', {
+                    timeZone: timezone,
+                    year: 'numeric',
+                    month: '2-digit',
+                    day: '2-digit',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    hourCycle: 'h23'
+                }).formatToParts(now).reduce((acc, p) => {
+                    acc[p.type] = p.value;
+                    return acc;
+                }, {});
+                const h = parts.hour === '24' ? '00' : parts.hour;
+                return {
+                    dateStr: `${parts.year}-${parts.month}-${parts.day}`,
+                    timeStr: `${h}:${parts.minute}`,
+                    displayTime: new Intl.DateTimeFormat([], {
+                        timeZone: timezone,
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        hour12: true
+                    }).format(now)
+                };
+            }
+            const offsetHours = Number(timezone);
+            if (Number.isFinite(offsetHours)) {
+                const shifted = new Date(now.getTime() + offsetHours * 3600000);
+                const y = shifted.getUTCFullYear();
+                const m = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+                const d = String(shifted.getUTCDate()).padStart(2, '0');
+                const h24 = shifted.getUTCHours();
+                const mins = String(shifted.getUTCMinutes()).padStart(2, '0');
+                const ampm = h24 >= 12 ? 'PM' : 'AM';
+                const h12 = String(h24 % 12 || 12).padStart(2, '0');
+                return {
+                    dateStr: `${y}-${m}-${d}`,
+                    timeStr: `${String(h24).padStart(2, '0')}:${mins}`,
+                    displayTime: `${h12}:${mins} ${ampm}`
+                };
+            }
+        } catch (_) {
+            // Fall through to local browser time
+        }
+        return {
+            dateStr: now.toLocaleDateString('en-CA'),
+            timeStr: now.toTimeString().slice(0, 5),
+            displayTime: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        };
+    };
+
+    const getAscendantSummary = (resData) => {
+        const rawLon = resData?.houses?.ascendant ?? resData?.planets?.Ascendant?.longitude;
+        if (rawLon === undefined || rawLon === null || Number.isNaN(Number(rawLon))) return null;
+        const normalized = ((Number(rawLon) % 360) + 360) % 360;
+        const signNum = Math.floor(normalized / 30) + 1;
+        const degInSign = normalized % 30;
+        const deg = Math.floor(degInSign);
+        const min = Math.floor((degInSign % 1) * 60);
+        return { signNum, degInSign, deg, min, signName: getSignName(signNum) };
+    };
+
     const fetchTransit = async (locInput) => {
         // Use provided location if valid, otherwise use state location
         // Checks for .lat to distinguish between a valid location object and an Event object
-        const loc = (locInput && locInput.lat !== undefined) ? locInput : location;
+        const loc = (locInput && locInput.lat !== undefined && locInput.lat !== null) ? locInput : location;
 
         setLoading(true);
         setError(null);
         try {
-            const now = new Date();
-            const dateStr = now.toLocaleDateString('en-CA'); // YYYY-MM-DD
-            const timeStr = now.toTimeString().slice(0, 5); // HH:mm
+            const { dateStr, timeStr } = getDateTimeForLocation(loc.timezone);
 
             const payload = {
                 date: dateStr,
@@ -73,11 +135,15 @@ export default function TransitPage() {
     }, []);
 
     const handleLocationSelect = (loc) => {
+        if (!loc || loc.lat === undefined || loc.lat === null || loc.lng === undefined || loc.lng === null) {
+            toast.error("Please select a valid city from the suggestions.");
+            return;
+        }
         const newLoc = {
             place: loc.formattedAddress,
             lat: loc.lat,
             lng: loc.lng,
-            timezone: loc.timezone
+            timezone: loc.timezone || "Asia/Kolkata"
         };
         setLocation(newLoc);
         fetchTransit(newLoc);
@@ -107,7 +173,7 @@ export default function TransitPage() {
                 title="Real-time Transit (Gochar)"
                 name="Current Planets"
                 date={new Date()}
-                time={new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                time={getDateTimeForLocation(location.timezone).displayTime}
                 place={location.place}
             />
 
@@ -137,9 +203,20 @@ export default function TransitPage() {
                                     defaultValue={location.place}
                                 />
                                 {location.place && (
-                                    <p className="text-indigo-400 text-sm font-bold flex items-center gap-2 mt-3 px-1">
-                                        <CheckCircle2 size={14} /> {location.place}
-                                    </p>
+                                    <div className="space-y-2 mt-3 px-1">
+                                        <p className="text-indigo-400 text-sm font-bold flex items-center gap-2">
+                                            <CheckCircle2 size={14} /> {location.place}
+                                        </p>
+                                        {(() => {
+                                            const asc = getAscendantSummary(result);
+                                            if (!asc) return null;
+                                            return (
+                                                <p className="text-emerald-300 text-xs font-bold">
+                                                    Rising Lagna: {asc.signName} {asc.deg}° {asc.min}&apos;
+                                                </p>
+                                            );
+                                        })()}
+                                    </div>
                                 )}
                             </div>
 
@@ -255,7 +332,10 @@ export default function TransitPage() {
                                         exit={{ opacity: 0, scale: 0.95 }}
                                         className="w-full max-w-[500px] mx-auto"
                                     >
-                                        <CosmicSolarUniverse planets={result?.planets || {}} />
+                                        <CosmicSolarUniverse
+                                            planets={result?.planets || {}}
+                                            ascendantDeg={result?.houses?.ascendant}
+                                        />
                                     </motion.div>
                                 ) : viewMode === 'chart' ? (
                                     <motion.div
@@ -285,11 +365,18 @@ export default function TransitPage() {
                                             </div>
                                         </div>
                                         <div className="h-[460px] w-full">
-                                            <KundliChart
-                                                planets={result?.planets || {}}
-                                                ascendantSign={result?.planets?.Ascendant?.sign || 1}
-                                                style={chartStyle}
-                                            />
+                                            {(() => {
+                                                const asc = getAscendantSummary(result);
+                                                const resolvedAscSign = asc?.signNum || result?.planets?.Ascendant?.sign || 1;
+                                                return (
+                                                    <KundliChart
+                                                        planets={result?.planets || {}}
+                                                        ascendantSign={resolvedAscSign}
+                                                        ascendantDegree={asc?.degInSign}
+                                                        style={chartStyle}
+                                                    />
+                                                );
+                                            })()}
                                         </div>
                                     </motion.div>
                                 ) : (
@@ -310,6 +397,31 @@ export default function TransitPage() {
                                                 </tr>
                                             </thead>
                                             <tbody className="divide-y divide-white/5">
+                                                {(() => {
+                                                    const asc = getAscendantSummary(result);
+                                                    if (!asc) return null;
+                                                    return (
+                                                        <tr className="bg-emerald-500/[0.05]">
+                                                            <td className="py-5 flex items-center gap-3">
+                                                                <div className="w-10 h-10 rounded-xl bg-emerald-500/20 flex items-center justify-center font-black text-emerald-300 text-xs">
+                                                                    As
+                                                                </div>
+                                                                <span className="font-bold text-white">Ascendant (Lagna)</span>
+                                                            </td>
+                                                            <td className="py-5 font-medium text-emerald-200">
+                                                                {asc.signName} • House 1
+                                                            </td>
+                                                            <td className="py-5 font-mono text-sm font-bold text-amber-300">
+                                                                {asc.deg}° {asc.min}&apos;
+                                                            </td>
+                                                            <td className="py-5">
+                                                                <span className="px-3 py-1 bg-emerald-500/10 text-emerald-300 border border-emerald-500/20 rounded-lg text-[10px] font-black uppercase tracking-widest">
+                                                                    Rising
+                                                                </span>
+                                                            </td>
+                                                        </tr>
+                                                    );
+                                                })()}
                                                 {Object.entries(result?.planets || {}).map(([name, data], idx) => {
                                                     if (name === 'Ascendant' || name === 'As') return null; // Don't list Ascendant in planets table usually
                                                     const deg = Math.floor(data.longitude % 30);
@@ -330,7 +442,7 @@ export default function TransitPage() {
                                                                 <span className="font-bold text-white">{name}</span>
                                                             </td>
                                                             <td className="py-5 font-medium text-indigo-100/80">
-                                                                {getSignName(data.sign)}
+                                                                {getSignName(data.sign)}{data.house ? ` • House ${data.house}` : ''}
                                                             </td>
                                                             <td className="py-5 font-mono text-sm font-bold text-amber-300">
                                                                 {deg}° {min}&apos;

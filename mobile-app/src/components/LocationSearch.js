@@ -62,10 +62,18 @@ export default function LocationSearch({ onLocationSelect, onInputChange, placeh
         if (!showDropdown || suggestions.length === 0) return;
         updateDropdownPosition();
 
-        const handleReposition = () => updateDropdownPosition();
+        let rafId = null;
+        const handleReposition = () => {
+            if (rafId !== null) return;
+            rafId = requestAnimationFrame(() => {
+                rafId = null;
+                updateDropdownPosition();
+            });
+        };
         window.addEventListener('resize', handleReposition);
         window.addEventListener('scroll', handleReposition, true);
         return () => {
+            if (rafId !== null) cancelAnimationFrame(rafId);
             window.removeEventListener('resize', handleReposition);
             window.removeEventListener('scroll', handleReposition, true);
         };
@@ -177,11 +185,23 @@ export default function LocationSearch({ onLocationSelect, onInputChange, placeh
         setError('');
 
         try {
-            const res = await api.post('/astro/geocode', {
+            const payload = {
                 place: placeName,
                 place_id: placeId,
                 country: restrictCountry
-            });
+            };
+            let res;
+            try {
+                res = await api.post('/astro/geocode', payload, {
+                    timeout: 20000,
+                    silent: true,
+                    headers: { 'X-Silent-Error': 'true' }
+                });
+            } catch (firstErr) {
+                const isTransient = firstErr?.code === 'ECONNABORTED' || firstErr?.code === 'ERR_NETWORK' || firstErr?.message === 'Network Error';
+                if (!isTransient) throw firstErr;
+                res = await api.post('/astro/geocode', payload, { timeout: 20000 });
+            }
             if (res.data.success) {
                 const { lat, lng, timezone, formattedAddress, city, state, country, pincode } = res.data.data;
                 // Extra safety: Check country on frontend too
@@ -207,7 +227,7 @@ export default function LocationSearch({ onLocationSelect, onInputChange, placeh
                 setError(res.data.message || 'Location not found');
             }
         } catch (error) {
-            console.error("Geocode error details:", error.response ? error.response.data : error.message);
+            console.warn("Geocode error details:", error.response ? error.response.data : error.message);
             const backendMsg = error.response?.data?.message || "";
             if (backendMsg.includes("Delivery only to India") || backendMsg.includes("India")) {
                 setError("Delivery only to India");

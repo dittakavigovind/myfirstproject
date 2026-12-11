@@ -131,7 +131,7 @@ const PLANET_META = {
     }
 };
 
-export default function CosmicSolarUniverse({ planets }) {
+export default function CosmicSolarUniverse({ planets, ascendantDeg }) {
     const [selectedPlanet, setSelectedPlanet] = useState("Sun");
 
     // Center coordinates and dimensions
@@ -139,6 +139,42 @@ export default function CosmicSolarUniverse({ planets }) {
     const CY = 250;
     const ZODIAC_OUTER_R = 240;
     const ZODIAC_INNER_R = 205;
+
+    // Location-dependent Rising Lagna (Ascendant) marker on the ecliptic wheel
+    const ascendantData = useMemo(() => {
+        const rawLon = ascendantDeg !== undefined && ascendantDeg !== null
+            ? Number(ascendantDeg)
+            : planets?.Ascendant?.longitude;
+        if (rawLon === undefined || rawLon === null || Number.isNaN(rawLon)) return null;
+
+        const longitude = ((rawLon % 360) + 360) % 360;
+        const signIndex = Math.floor(longitude / 30);
+        const signData = ZODIAC_SIGNS[signIndex] || ZODIAC_SIGNS[0];
+        const degVal = longitude % 30;
+        const deg = Math.floor(degVal);
+        const min = Math.floor((degVal % 1) * 60);
+        const formattedAngle = `${deg}° ${min}'`;
+
+        const angleRad = ((longitude - 90) * Math.PI) / 180;
+        const innerX = CX + 32 * Math.cos(angleRad);
+        const innerY = CY + 32 * Math.sin(angleRad);
+        const outerX = CX + ZODIAC_INNER_R * Math.cos(angleRad);
+        const outerY = CY + ZODIAC_INNER_R * Math.sin(angleRad);
+        const markerX = CX + 188 * Math.cos(angleRad);
+        const markerY = CY + 188 * Math.sin(angleRad);
+
+        return {
+            longitude,
+            signData,
+            formattedAngle,
+            innerX,
+            innerY,
+            outerX,
+            outerY,
+            markerX,
+            markerY
+        };
+    }, [ascendantDeg, planets]);
 
     // Process all planet coordinates with exact DMS formatting matching Table
     const planetList = useMemo(() => {
@@ -402,6 +438,46 @@ export default function CosmicSolarUniverse({ planets }) {
                         <circle cx={CX} cy={CY} r="9" fill="#fffbeb" />
                     </g>
 
+                    {/* Rising Lagna (Ascendant) Axis for Selected City */}
+                    {ascendantData && (
+                        <g className="pointer-events-none">
+                            <line
+                                x1={ascendantData.innerX}
+                                y1={ascendantData.innerY}
+                                x2={ascendantData.outerX}
+                                y2={ascendantData.outerY}
+                                stroke="#34d399"
+                                strokeWidth="1.5"
+                                strokeDasharray="4 4"
+                                strokeOpacity="0.65"
+                            />
+                            <g transform={`translate(${ascendantData.markerX}, ${ascendantData.markerY})`}>
+                                <rect
+                                    x="-23"
+                                    y="-9"
+                                    width="46"
+                                    height="18"
+                                    rx="9"
+                                    fill="#064e3b"
+                                    fillOpacity="0.92"
+                                    stroke="#34d399"
+                                    strokeWidth="1.2"
+                                />
+                                <text
+                                    x="0"
+                                    y="0.5"
+                                    textAnchor="middle"
+                                    dominantBaseline="central"
+                                    fontSize="7.5"
+                                    fontWeight="900"
+                                    fill="#6ee7b7"
+                                >
+                                    As {ascendantData.formattedAngle}
+                                </text>
+                            </g>
+                        </g>
+                    )}
+
                     {/* Selected Planet Projection Beam to Zodiac */}
                     {activePlanetData && (
                         <line
@@ -526,6 +602,17 @@ export default function CosmicSolarUniverse({ planets }) {
                 <div className="absolute top-4 right-4 pointer-events-none text-[9px] font-black text-emerald-300 uppercase tracking-wider bg-emerald-500/20 backdrop-blur-md px-2.5 py-1 rounded-full border border-emerald-400/30 flex items-center gap-1">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span> Live Cosmos
                 </div>
+
+                {ascendantData && (
+                    <div className="absolute bottom-3 left-3 right-3 pointer-events-none flex items-center justify-between gap-2">
+                        <span className="text-[9px] font-bold text-emerald-300 bg-black/60 backdrop-blur-md px-2.5 py-1 rounded-full border border-emerald-400/30">
+                            Lagna: {ascendantData.signData?.symbol} {ascendantData.signData?.name} {ascendantData.formattedAngle}
+                        </span>
+                        <span className="text-[8.5px] font-medium text-slate-400 bg-black/50 backdrop-blur-md px-2 py-1 rounded-full border border-white/10 hidden sm:inline">
+                            Lagna & Houses shift by city
+                        </span>
+                    </div>
+                )}
             </div>
 
             {/* Selected Planet Status Card (Exact Degrees and Minutes Matching Table!) */}
@@ -568,11 +655,13 @@ export default function CosmicSolarUniverse({ planets }) {
 
                     <div className="grid grid-cols-3 gap-2 text-left">
                         <div className="p-2.5 rounded-xl bg-white/[0.03] border border-white/5">
-                            <span className="text-[9px] text-slate-400 font-bold uppercase block">Zodiac Sign</span>
+                            <span className="text-[9px] text-slate-400 font-bold uppercase block">Zodiac & House</span>
                             <span className="text-xs font-black text-white block mt-0.5">
                                 {activePlanetData.signData?.symbol} {activePlanetData.signData?.name}
                             </span>
-                            <span className="text-[9px] text-slate-500 font-medium">{activePlanetData.signData?.sanskrit}</span>
+                            <span className="text-[9px] text-emerald-300 font-semibold block">
+                                {activePlanetData.house ? `House ${activePlanetData.house}` : activePlanetData.signData?.sanskrit}
+                            </span>
                         </div>
 
                         <div className="p-2.5 rounded-xl bg-white/[0.03] border border-white/5">
