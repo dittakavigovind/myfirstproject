@@ -101,7 +101,7 @@ export default function AdminWhatsappPage() {
     const [replyToMessage, setReplyToMessage] = useState(null);
     const [sendingReply, setSendingReply] = useState(false);
     const [replyFeedback, setReplyFeedback] = useState(null); // { type: 'success'|'error', text }
-    const messagesEndRef = useRef(null);
+    const messagesContainerRef = useRef(null);
 
     // Marketing / Template sender state
     const [metaTemplates, setMetaTemplates] = useState([]);
@@ -276,10 +276,12 @@ export default function AdminWhatsappPage() {
     }, [user, activeTab, selectedPhone, loadStatus, loadConversations, loadThread]);
 
     useEffect(() => {
-        if (threadData?.messages?.length) {
-            messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+        const container = messagesContainerRef.current;
+        if (container && threadData?.messages?.length) {
+            // Scroll only the inner chat thread container so the outer page never jumps to top
+            container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
         }
-    }, [threadData?.messages?.length]);
+    }, [threadData?.phone, threadData?.messages?.length]);
 
     const handleSelectConversation = (phone) => {
         setSelectedPhone(phone);
@@ -569,6 +571,7 @@ export default function AdminWhatsappPage() {
                                     return (
                                         <button
                                             key={conv.phone}
+                                            type="button"
                                             onClick={() => handleSelectConversation(conv.phone)}
                                             className={`w-full text-left p-3.5 hover:bg-slate-50 transition-colors flex flex-col gap-1 ${
                                                 isSelected ? 'bg-emerald-50/70 border-l-4 border-l-emerald-600' : ''
@@ -655,7 +658,7 @@ export default function AdminWhatsappPage() {
                                 </div>
 
                                 {/* Messages List */}
-                                <div className="flex-1 overflow-y-auto p-4 space-y-3 max-h-[430px]">
+                                <div ref={messagesContainerRef} className="flex-1 overflow-y-auto p-4 space-y-3 max-h-[430px]">
                                     {loadingThread ? (
                                         <div className="text-center text-sm text-slate-400 py-10">Loading messages...</div>
                                     ) : (threadData?.messages || []).length === 0 ? (
@@ -729,7 +732,6 @@ export default function AdminWhatsappPage() {
                                             );
                                         })
                                     )}
-                                    <div ref={messagesEndRef} />
                                 </div>
 
                                 {/* Reply Form */}
