@@ -12,7 +12,7 @@ let isRunning = false;
 exports.initProfileReminderCron = () => {
     cron.schedule('* * * * *', async () => {
         if (isRunning) return;
-        if (!process.env.MSG91_FIRST_LOGIN_REMINDER_TEMPLATE_ID) return;
+        if (!whatsappService.hasFirstLoginReminderTemplate()) return;
 
         isRunning = true;
         try {

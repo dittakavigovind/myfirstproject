@@ -6,7 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import {
     LayoutDashboard, Users, UserCog, Star, FileText, PenTool, Layers, LogOut,
     TrendingUp, DollarSign, Activity, FileCheck, ShieldAlert, HelpCircle,
-    ChevronDown, ChevronRight, Settings, Tag, MessageSquare, Sparkles, Smartphone
+    ChevronDown, ChevronRight, Settings, Tag, MessageSquare, Sparkles, Smartphone, MessageCircle
 } from 'lucide-react';
 import { useState, useEffect } from 'react';
 
@@ -126,6 +126,14 @@ export default function AdminSidebar({ pendingRequestsCount = 0 }) {
                         >
                             <MessageSquare size={18} />
                             Chat Sessions
+                        </Link>
+
+                        <Link href="/admin/whatsapp"
+                            className={`flex items-center gap-3 w-full px-3 py-2.5 rounded-lg text-sm font-medium transition-all ${pathname === '/admin/whatsapp' ? 'bg-blue-50 text-blue-600' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                                }`}
+                        >
+                            <MessageCircle size={18} />
+                            WhatsApp Inbox
                         </Link>
 
                         <Link href="/admin/professional-report"

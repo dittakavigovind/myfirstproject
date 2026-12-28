@@ -2,11 +2,107 @@ const axios = require('axios');
 const moment = require('moment');
 const AstroService = require('../astrology/AstroService');
 const tzUtils = require('../utils/timezoneUtils');
+const WhatsappMessage = require('../models/WhatsappMessage');
+const User = require('../models/User');
 
 const ZODIAC_SIGNS = [
     'Aries', 'Taurus', 'Gemini', 'Cancer', 'Leo', 'Virgo',
     'Libra', 'Scorpio', 'Sagittarius', 'Capricorn', 'Aquarius', 'Pisces'
 ];
+
+const SIMPLE_SINGLE_VAR_TEMPLATES = new Set([
+    'welcome_message_after_prof',
+    'welcome_message_after_profile_creation',
+    'welcome_message_after_profile_setup'
+]);
+
+function getMetaConfig() {
+    return {
+        accessToken: process.env.META_WHATSAPP_ACCESS_TOKEN || '',
+        phoneNumberId: process.env.META_WHATSAPP_PHONE_NUMBER_ID || '',
+        wabaId: process.env.META_WHATSAPP_WABA_ID || '',
+        apiVersion: process.env.META_WHATSAPP_API_VERSION || 'v25.0',
+        verifyToken: process.env.META_WHATSAPP_WEBHOOK_VERIFY_TOKEN || '',
+        appSecret: process.env.META_APP_SECRET || ''
+    };
+}
+
+function getMsg91Config() {
+    return {
+        authKey: process.env.MSG91_AUTH_KEY || '',
+        senderId: process.env.MSG91_SENDER_ID || ''
+    };
+}
+
+function isMetaConfigured() {
+    const { accessToken, phoneNumberId } = getMetaConfig();
+    return Boolean(accessToken && phoneNumberId);
+}
+
+function isMsg91Configured() {
+    const { authKey, senderId } = getMsg91Config();
+    return Boolean(authKey && senderId);
+}
+
+function getPreferredProvider() {
+    const configured = String(process.env.WHATSAPP_PROVIDER || '').trim().toLowerCase();
+    if (configured === 'meta') return 'meta';
+    if (configured === 'msg91') return 'msg91';
+    if (isMetaConfigured()) return 'meta';
+    if (isMsg91Configured()) return 'msg91';
+    return 'meta';
+}
+
+function shouldFallbackToMsg91() {
+    if (process.env.WHATSAPP_FALLBACK_TO_MSG91 === 'false') return false;
+    return isMsg91Configured();
+}
+
+function getDefaultTemplates() {
+    return {
+        otp: {
+            meta: process.env.META_WHATSAPP_OTP_TEMPLATE || 'otp',
+            msg91: process.env.MSG91_WHATSAPP_TEMPLATE_ID || 'otp',
+            language: process.env.META_WHATSAPP_OTP_LANGUAGE || 'en'
+        },
+        booking: {
+            meta: process.env.META_WHATSAPP_BOOKING_TEMPLATE || 'booking_confirmation',
+            msg91: process.env.MSG91_BOOKING_TEMPLATE_ID || 'booking_confirmation',
+            language: process.env.META_WHATSAPP_BOOKING_LANGUAGE || 'en'
+        },
+        profileSetup: {
+            meta: process.env.META_WHATSAPP_PROFILE_SETUP_TEMPLATE || 'birth_profile_kundli_summary',
+            msg91: process.env.MSG91_PROFILE_SETUP_TEMPLATE_ID || 'birth_profile_kundli_summary',
+            language: process.env.META_WHATSAPP_PROFILE_SETUP_LANGUAGE || 'en'
+        },
+        simpleWelcome: {
+            meta: process.env.META_WHATSAPP_SIMPLE_WELCOME_TEMPLATE || 'welcome_message_after_profile_creation',
+            msg91: process.env.MSG91_SIMPLE_WELCOME_TEMPLATE_ID || 'welcome_message_after_profile_creation',
+            language: process.env.META_WHATSAPP_SIMPLE_WELCOME_LANGUAGE || 'en'
+        },
+        firstLoginReminder: {
+            meta: process.env.META_WHATSAPP_FIRST_LOGIN_REMINDER_TEMPLATE || 'welcome_message_after_first_login',
+            msg91: process.env.MSG91_FIRST_LOGIN_REMINDER_TEMPLATE_ID || '',
+            language: process.env.META_WHATSAPP_FIRST_LOGIN_REMINDER_LANGUAGE || 'en'
+        },
+        marketing: {
+            meta: process.env.META_WHATSAPP_MARKETING_TEMPLATE || '',
+            msg91: process.env.MSG91_MARKETING_TEMPLATE_ID || '',
+            language: process.env.META_WHATSAPP_MARKETING_LANGUAGE || 'en'
+        }
+    };
+}
+
+function hasFirstLoginReminderTemplate() {
+    const templates = getDefaultTemplates();
+    if (getPreferredProvider() === 'meta' && isMetaConfigured()) {
+        return Boolean(templates.firstLoginReminder.meta);
+    }
+    if (isMsg91Configured()) {
+        return Boolean(templates.firstLoginReminder.msg91);
+    }
+    return false;
+}
 
 function sanitizeWhatsappParam(value, fallback = 'N/A', maxLen = 140) {
     if (value === undefined || value === null) return fallback;
@@ -15,6 +111,16 @@ function sanitizeWhatsappParam(value, fallback = 'N/A', maxLen = 140) {
         .replace(/\s{2,}/g, ' ')
         .trim();
     return (cleaned || fallback).slice(0, maxLen);
+}
+
+function normalizeWhatsappPhone(rawPhone) {
+    if (!rawPhone || typeof rawPhone !== 'string') return null;
+    let phone = rawPhone.replace(/\+/g, '').replace(/\D/g, '').trim();
+    if (!phone || phone.startsWith('deleted_')) return null;
+    if (phone.length === 10) {
+        phone = `91${phone}`;
+    }
+    return phone;
 }
 
 function formatBirthTimeDisplay(timeStr) {
@@ -39,6 +145,69 @@ function formatBirthDate(rawDate, rawTimezone, format) {
         return moment(rawDate).utcOffset(numericOffset * 60).format(format);
     }
     return tzUtils.formatInTimezone(rawDate, 'Asia/Kolkata', format);
+}
+
+async function findUserIdByPhone(normalizedPhone) {
+    if (!normalizedPhone) return null;
+    try {
+        const last10 = normalizedPhone.length > 10 ? normalizedPhone.slice(-10) : normalizedPhone;
+        const candidates = [normalizedPhone, `+${normalizedPhone}`, last10, `+91${last10}`, `91${last10}`];
+        const user = await User.findOne({
+            $or: [
+                { phone: { $in: candidates } },
+                { mobileNumber: { $in: candidates } }
+            ]
+        }).select('_id').lean();
+        return user?._id || null;
+    } catch {
+        return null;
+    }
+}
+
+async function logOutboundMessage({
+    waMessageId = null,
+    phone,
+    userId = null,
+    category = 'utility',
+    type = 'template',
+    provider = 'meta',
+    templateName = null,
+    body = '',
+    replyToWaMessageId = null,
+    status = 'sent',
+    errorCode = null,
+    errorMessage = null,
+    sentBy = null,
+    metadata = null
+}) {
+    try {
+        const resolvedUserId = userId || await findUserIdByPhone(phone);
+        const doc = {
+            phone,
+            user: resolvedUserId,
+            direction: 'outbound',
+            category,
+            type,
+            provider,
+            templateName,
+            body,
+            replyToWaMessageId,
+            status,
+            errorCode,
+            errorMessage,
+            isReadByAdmin: true,
+            sentBy,
+            metadata,
+            timestamp: new Date()
+        };
+        if (waMessageId) {
+            doc.waMessageId = waMessageId;
+        }
+        await WhatsappMessage.create(doc);
+    } catch (err) {
+        // Non-blocking: logging should never break actual message delivery
+        console.warn('[WHATSAPP LOG] Failed to persist outbound message:', err.message);
+    }
 }
 
 async function buildProfileKundliSummaryParams(user) {
@@ -134,19 +303,82 @@ async function buildProfileKundliSummaryParams(user) {
     ];
 }
 
-async function sendMsg91TemplateMessage({ toPhone, templateId, components = [], logLabel = 'WhatsApp' }) {
-    const msg91AuthKey = process.env.MSG91_AUTH_KEY;
-    const senderId = process.env.MSG91_SENDER_ID;
+function buildTemplateComponents({
+    headerText = null,
+    headerImageUrl = null,
+    bodyParams = [],
+    buttonParams = [],
+    buttonSubType = 'url',
+    buttonIndex = '0'
+} = {}) {
+    const components = [];
 
-    if (!msg91AuthKey || !senderId || !templateId) {
-        console.log(`[WHATSAPP SERVICE] Missing MSG91 config for ${logLabel}. Skipping.`);
-        return false;
+    if (headerImageUrl) {
+        components.push({
+            type: 'header',
+            parameters: [{ type: 'image', image: { link: String(headerImageUrl).trim() } }]
+        });
+    } else if (headerText !== null && headerText !== undefined && String(headerText).trim() !== '') {
+        components.push({
+            type: 'header',
+            parameters: [{ type: 'text', text: sanitizeWhatsappParam(headerText, '', 60) }]
+        });
+    }
+
+    if (Array.isArray(bodyParams) && bodyParams.length > 0) {
+        components.push({
+            type: 'body',
+            parameters: bodyParams.map((p) => {
+                if (p && typeof p === 'object' && p.type) return p;
+                return { type: 'text', text: sanitizeWhatsappParam(p, 'N/A', 1024) };
+            })
+        });
+    }
+
+    if (Array.isArray(buttonParams) && buttonParams.length > 0) {
+        components.push({
+            type: 'button',
+            sub_type: buttonSubType,
+            index: String(buttonIndex),
+            parameters: buttonParams.map((p) => {
+                if (p && typeof p === 'object' && p.type) return p;
+                return { type: 'text', text: String(p) };
+            })
+        });
+    }
+
+    return components;
+}
+
+async function sendViaMetaCloudApi({ payload }) {
+    const { accessToken, phoneNumberId, apiVersion } = getMetaConfig();
+    if (!accessToken || !phoneNumberId) {
+        throw new Error('Meta WhatsApp Cloud API credentials (META_WHATSAPP_ACCESS_TOKEN, META_WHATSAPP_PHONE_NUMBER_ID) are missing.');
+    }
+
+    const url = `https://graph.facebook.com/${apiVersion}/${phoneNumberId}/messages`;
+    const response = await axios.post(url, payload, {
+        headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json'
+        },
+        timeout: 15000
+    });
+
+    const waMessageId = response.data?.messages?.[0]?.id || null;
+    return { waMessageId, data: response.data };
+}
+
+async function sendViaMsg91({ toPhone, templateName, languageCode = 'en', components = [] }) {
+    const { authKey, senderId } = getMsg91Config();
+    if (!authKey || !senderId) {
+        throw new Error('MSG91 credentials (MSG91_AUTH_KEY, MSG91_SENDER_ID) are missing.');
     }
 
     const templatePayload = {
-        name: templateId,
+        name: templateName,
         language: {
-            code: 'en',
+            code: languageCode,
             policy: 'deterministic'
         }
     };
@@ -169,132 +401,382 @@ async function sendMsg91TemplateMessage({ toPhone, templateId, components = [], 
     const response = await axios.post(
         'https://api.msg91.com/api/v5/whatsapp/whatsapp-outbound-message/',
         whatsappPayload,
-        { headers: { authkey: msg91AuthKey, 'Content-Type': 'application/json' } }
+        {
+            headers: { authkey: authKey, 'Content-Type': 'application/json' },
+            timeout: 15000
+        }
     );
 
-    console.log(`[WHATSAPP SERVICE] ${logLabel} sent to ${toPhone}. Response:`, response.data);
-    return true;
+    const waMessageId = response.data?.request_id || response.data?.data?.id || null;
+    return { waMessageId, data: response.data };
 }
 
-exports.buildProfileKundliSummaryParams = buildProfileKundliSummaryParams;
-
-function normalizeIndianWhatsappPhone(rawPhone) {
-    if (!rawPhone || typeof rawPhone !== 'string') return null;
-    let phone = rawPhone.replace(/\+/g, '').replace(/\D/g, '').trim();
-    if (!phone || phone.startsWith('deleted_')) return null;
-    if (phone.length === 10) {
-        phone = `91${phone}`;
+async function sendTemplateMessage({
+    toPhone,
+    templateName,
+    msg91TemplateName = null,
+    languageCode = 'en',
+    components = [],
+    category = 'utility',
+    logLabel = 'WhatsApp',
+    logBody = null,
+    userId = null,
+    sentBy = null,
+    metadata = null,
+    allowFallback = true,
+    skipLog = false
+}) {
+    const normalizedPhone = normalizeWhatsappPhone(toPhone);
+    if (!normalizedPhone) {
+        return { success: false, error: 'Invalid phone number', provider: null, waMessageId: null };
     }
-    return phone;
+
+    const preferred = getPreferredProvider();
+    const resolvedMetaTemplate = templateName;
+    const resolvedMsg91Template = msg91TemplateName || templateName;
+    const summaryText = logBody || `Template: ${resolvedMetaTemplate || resolvedMsg91Template}`;
+
+    const tryMeta = async () => {
+        if (!resolvedMetaTemplate) {
+            throw new Error(`Missing Meta template name for ${logLabel}.`);
+        }
+        const metaTemplate = {
+            name: resolvedMetaTemplate,
+            language: { code: languageCode }
+        };
+        if (Array.isArray(components) && components.length > 0) {
+            metaTemplate.components = components;
+        }
+        const payload = {
+            messaging_product: 'whatsapp',
+            recipient_type: 'individual',
+            to: normalizedPhone,
+            type: 'template',
+            template: metaTemplate
+        };
+        return sendViaMetaCloudApi({ payload });
+    };
+
+    const tryMsg91 = async () => {
+        if (!resolvedMsg91Template) {
+            throw new Error(`Missing MSG91 template name for ${logLabel}.`);
+        }
+        return sendViaMsg91({
+            toPhone: normalizedPhone,
+            templateName: resolvedMsg91Template,
+            languageCode,
+            components
+        });
+    };
+
+    // Ordered attempts: preferred first, then optional MSG91 fallback
+    const attempts = [];
+    if (preferred === 'meta') {
+        if (isMetaConfigured()) {
+            attempts.push({ provider: 'meta', run: tryMeta, usedTemplate: resolvedMetaTemplate });
+        }
+        if (allowFallback && shouldFallbackToMsg91() && resolvedMsg91Template) {
+            attempts.push({ provider: 'msg91', run: tryMsg91, usedTemplate: resolvedMsg91Template });
+        }
+    } else {
+        if (isMsg91Configured()) {
+            attempts.push({ provider: 'msg91', run: tryMsg91, usedTemplate: resolvedMsg91Template });
+        }
+        if (allowFallback && isMetaConfigured() && resolvedMetaTemplate) {
+            attempts.push({ provider: 'meta', run: tryMeta, usedTemplate: resolvedMetaTemplate });
+        }
+    }
+
+    if (attempts.length === 0) {
+        const msg = `No WhatsApp provider configured for ${logLabel}. Configure Meta Cloud API (META_WHATSAPP_ACCESS_TOKEN & META_WHATSAPP_PHONE_NUMBER_ID) or MSG91 fallback.`;
+        console.log(`[WHATSAPP SERVICE] ${msg}`);
+        return { success: false, error: msg, provider: preferred, waMessageId: null };
+    }
+
+    let lastError = null;
+    for (let i = 0; i < attempts.length; i++) {
+        const attempt = attempts[i];
+        try {
+            const result = await attempt.run();
+            console.log(`[WHATSAPP SERVICE] ${logLabel} sent via ${attempt.provider.toUpperCase()} to ${normalizedPhone}.`, result.waMessageId || result.data);
+            if (!skipLog) {
+                await logOutboundMessage({
+                    waMessageId: result.waMessageId,
+                    phone: normalizedPhone,
+                    userId,
+                    category,
+                    type: 'template',
+                    provider: attempt.provider,
+                    templateName: attempt.usedTemplate,
+                    body: summaryText,
+                    status: 'sent',
+                    sentBy,
+                    metadata: { ...(metadata || {}), fallbackUsed: i > 0 }
+                });
+            }
+            return {
+                success: true,
+                provider: attempt.provider,
+                fallbackUsed: i > 0,
+                waMessageId: result.waMessageId,
+                data: result.data
+            };
+        } catch (err) {
+            const errMeta = err.response?.data?.error;
+            const errMsg = errMeta?.message || err.response?.data?.message || err.message;
+            const errCode = errMeta?.code ? String(errMeta.code) : (err.response?.status ? String(err.response.status) : null);
+            lastError = { message: errMsg, code: errCode, raw: err.response?.data || err.message, provider: attempt.provider, template: attempt.usedTemplate };
+            console.error(`[WHATSAPP SERVICE] ${logLabel} failed via ${attempt.provider.toUpperCase()}:`, {
+                code: errCode,
+                error: lastError.raw
+            });
+            if (i < attempts.length - 1) {
+                console.warn(`[WHATSAPP SERVICE] Falling back to ${attempts[i + 1].provider.toUpperCase()} for ${logLabel}...`);
+            }
+        }
+    }
+
+    if (!skipLog) {
+        await logOutboundMessage({
+            phone: normalizedPhone,
+            userId,
+            category,
+            type: 'template',
+            provider: lastError?.provider || preferred,
+            templateName: lastError?.template || resolvedMetaTemplate,
+            body: summaryText,
+            status: 'failed',
+            errorCode: lastError?.code || null,
+            errorMessage: lastError?.message || 'Send failed',
+            sentBy,
+            metadata
+        });
+    }
+
+    return {
+        success: false,
+        provider: lastError?.provider || preferred,
+        waMessageId: null,
+        error: lastError?.message || 'Failed to send WhatsApp message',
+        errorCode: lastError?.code || null,
+        details: lastError?.raw || null
+    };
 }
 
+/**
+ * Send a free-form WhatsApp reply (Meta Cloud API only; requires active 24-hour customer service window).
+ */
+async function sendTextMessage({
+    toPhone,
+    text,
+    replyToWaMessageId = null,
+    sentBy = null,
+    category = 'service',
+    userId = null
+}) {
+    const normalizedPhone = normalizeWhatsappPhone(toPhone);
+    if (!normalizedPhone) {
+        return { success: false, error: 'Invalid phone number' };
+    }
+    const cleanText = String(text || '').trim();
+    if (!cleanText) {
+        return { success: false, error: 'Reply message text cannot be empty' };
+    }
+    if (!isMetaConfigured()) {
+        return {
+            success: false,
+            error: 'Meta WhatsApp Cloud API is not configured. Set META_WHATSAPP_ACCESS_TOKEN and META_WHATSAPP_PHONE_NUMBER_ID to send replies.'
+        };
+    }
+
+    const payload = {
+        messaging_product: 'whatsapp',
+        recipient_type: 'individual',
+        to: normalizedPhone,
+        type: 'text',
+        text: {
+            preview_url: true,
+            body: cleanText.slice(0, 4096)
+        }
+    };
+
+    if (replyToWaMessageId) {
+        payload.context = { message_id: replyToWaMessageId };
+    }
+
+    try {
+        const result = await sendViaMetaCloudApi({ payload });
+        await logOutboundMessage({
+            waMessageId: result.waMessageId,
+            phone: normalizedPhone,
+            userId,
+            category,
+            type: 'text',
+            provider: 'meta',
+            body: cleanText.slice(0, 4096),
+            replyToWaMessageId: replyToWaMessageId || null,
+            status: 'sent',
+            sentBy
+        });
+        return {
+            success: true,
+            provider: 'meta',
+            waMessageId: result.waMessageId,
+            data: result.data
+        };
+    } catch (err) {
+        const errMeta = err.response?.data?.error;
+        const errMsg = errMeta?.message || err.message;
+        const errCode = errMeta?.code ? String(errMeta.code) : (err.response?.status ? String(err.response.status) : null);
+        console.error('[WHATSAPP SERVICE] Free-form reply failed:', { code: errCode, error: err.response?.data || err.message });
+        await logOutboundMessage({
+            phone: normalizedPhone,
+            userId,
+            category,
+            type: 'text',
+            provider: 'meta',
+            body: cleanText.slice(0, 4096),
+            replyToWaMessageId: replyToWaMessageId || null,
+            status: 'failed',
+            errorCode: errCode,
+            errorMessage: errMsg,
+            sentBy
+        });
+        return {
+            success: false,
+            provider: 'meta',
+            error: errMsg,
+            errorCode: errCode,
+            details: err.response?.data || null
+        };
+    }
+}
+
+/**
+ * Authentication OTP template (Meta: `otp`, en)
+ */
+exports.sendOtpWhatsapp = async (rawPhone, otp) => {
+    const templates = getDefaultTemplates().otp;
+    const includeButton = process.env.WHATSAPP_OTP_BUTTON_ENABLED !== 'false';
+
+    const components = [
+        {
+            type: 'body',
+            parameters: [{ type: 'text', text: String(otp) }]
+        }
+    ];
+
+    if (includeButton) {
+        components.push({
+            type: 'button',
+            sub_type: 'url',
+            index: '0',
+            parameters: [{ type: 'text', text: String(otp) }]
+        });
+    }
+
+    return sendTemplateMessage({
+        toPhone: rawPhone,
+        templateName: templates.meta,
+        msg91TemplateName: templates.msg91,
+        languageCode: templates.language,
+        components,
+        category: 'authentication',
+        logLabel: 'OTP WhatsApp',
+        // Never persist plaintext OTP codes in DB
+        logBody: 'OTP verification code sent'
+    });
+};
+
+/**
+ * Utility: Pooja/Seva Booking Confirmation (Meta: `booking_confirmation`, en)
+ */
 exports.sendBookingConfirmationWhatsapp = async (booking) => {
     try {
-        const msg91AuthKey = process.env.MSG91_AUTH_KEY;
-        const senderId = process.env.MSG91_SENDER_ID;
-        // Default template name if not provided in .env
-        const templateId = process.env.MSG91_BOOKING_TEMPLATE_ID || 'booking_confirmation';
-
-        if (!msg91AuthKey || !senderId) {
-            console.log('[WHATSAPP SERVICE] Missing MSG91 config. Skipping WhatsApp confirmation.');
-            return false;
-        }
-
-        const phone = normalizeIndianWhatsappPhone(booking.devoteeDetails?.phoneNumber || booking.user?.phone);
+        const templates = getDefaultTemplates().booking;
+        const phone = normalizeWhatsappPhone(booking.devoteeDetails?.phoneNumber || booking.user?.phone);
         if (!phone) {
             console.log('[WHATSAPP SERVICE] No phone number found for booking:', booking.bookingId);
             return false;
         }
 
-        const devoteeName = booking.devoteeDetails?.devotees?.[0]?.name || 'Devotee';
-        const sevaName = booking.sevaDetails?.name || 'Seva';
-        const templeName = booking.temple?.name || 'Temple';
+        const devoteeName = sanitizeWhatsappParam(booking.devoteeDetails?.devotees?.[0]?.name || 'Devotee', 'Devotee', 80);
+        const sevaName = sanitizeWhatsappParam(booking.sevaDetails?.name || 'Seva', 'Seva', 100);
+        const templeName = sanitizeWhatsappParam(booking.temple?.name || 'Temple', 'Temple', 100);
         const amount = booking.sevaDetails?.price - (booking.discountAmount || 0);
-        const performDate = booking.performDate ? new Date(booking.performDate).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Scheduled';
+        const performDate = booking.performDate
+            ? new Date(booking.performDate).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+            : 'Scheduled';
 
-        // Meta Header limit is 60 chars. Total text = "Pooja/Seva Booking Confirmed - " (31 chars) + variable.
-        // Truncate to 20 chars to be safe.
+        // Meta header limit is 60 chars. "Pooja/Seva Booking Confirmed - " (31 chars) + var <= 60.
         const headerSevaName = sevaName.length > 20 ? sevaName.substring(0, 17) + '...' : sevaName;
-        console.log(`[WHATSAPP-DEBUG] Header Var: "${headerSevaName}" (Length: ${headerSevaName.length}), Total Estimated: ${31 + headerSevaName.length}`);
+        const usePositional = String(process.env.WHATSAPP_BOOKING_PARAM_STYLE || 'named').toLowerCase() === 'positional';
 
-        const whatsappPayload = {
-            integrated_number: senderId,
-            content_type: "template",
-            payload: {
-                messaging_product: "whatsapp",
-                to: phone, // must be numeric without +
-                type: "template",
-                template: {
-                    name: templateId,
-                    language: {
-                        code: "en",
-                        policy: "deterministic"
-                    },
-                    components: [
-                        {
-                            type: "header",
-                            parameters: [
-                                { type: "text", text: headerSevaName, parameter_name: "var_1" }        // var_1 (Header)
-                            ]
-                        },
-                        {
-                            type: "body",
-                            parameters: [
-                                { type: "text", text: devoteeName, parameter_name: "var_2" },
-                                { type: "text", text: templeName, parameter_name: "var_3" },
-                                { type: "text", text: booking.bookingId, parameter_name: "var_4" },
-                                { type: "text", text: sevaName, parameter_name: "var_5" },
-                                { type: "text", text: `₹${amount}`, parameter_name: "var_6" },
-                                { type: "text", text: performDate, parameter_name: "var_7" }
-                            ]
-                        }
-                    ]
-                }
+        const mkParam = (text, name) => (usePositional ? { type: 'text', text } : { type: 'text', text, parameter_name: name });
+
+        const components = [
+            {
+                type: 'header',
+                parameters: [mkParam(headerSevaName, 'var_1')]
+            },
+            {
+                type: 'body',
+                parameters: [
+                    mkParam(devoteeName, 'var_2'),
+                    mkParam(templeName, 'var_3'),
+                    mkParam(String(booking.bookingId || 'N/A'), 'var_4'),
+                    mkParam(sevaName, 'var_5'),
+                    mkParam(`₹${amount}`, 'var_6'),
+                    mkParam(performDate, 'var_7')
+                ]
             }
-        };
+        ];
 
-        const response = await axios.post(
-            'https://api.msg91.com/api/v5/whatsapp/whatsapp-outbound-message/',
-            whatsappPayload,
-            { headers: { authkey: msg91AuthKey, 'Content-Type': 'application/json' } }
-        );
-
-        console.log(`[WHATSAPP SERVICE] Booking confirmation sent successfully to ${phone}. Response:`, response.data);
-        return true;
-
-    } catch (error) {
-        console.error('[WHATSAPP SERVICE] Error sending confirmation WhatsApp:', {
-            error: error.response?.data || error.message,
-            status: error.response?.status
+        const result = await sendTemplateMessage({
+            toPhone: phone,
+            templateName: templates.meta,
+            msg91TemplateName: templates.msg91,
+            languageCode: templates.language,
+            components,
+            category: 'utility',
+            logLabel: 'Booking confirmation WhatsApp',
+            logBody: `Booking confirmed: ${booking.bookingId} • ${sevaName} at ${templeName} (₹${amount}, ${performDate})`,
+            userId: booking.user?._id || booking.user || null,
+            metadata: { bookingId: booking.bookingId }
         });
+
+        return Boolean(result.success);
+    } catch (error) {
+        console.error('[WHATSAPP SERVICE] Error sending confirmation WhatsApp:', error.message);
         return false;
     }
 };
 
+/**
+ * Utility: Profile Setup Welcome / Kundli Summary
+ * Meta: `birth_profile_kundli_summary` (10 vars) OR `welcome_message_after_prof` (1 var)
+ */
 exports.sendProfileSetupWhatsapp = async (user, targetPath = '/') => {
     try {
-        const msg91AuthKey = process.env.MSG91_AUTH_KEY;
-        const senderId = process.env.MSG91_SENDER_ID;
-        const templateId = process.env.MSG91_PROFILE_SETUP_TEMPLATE_ID;
-
-        if (!msg91AuthKey || !senderId || !templateId) {
-            console.log('[WHATSAPP SERVICE] Missing MSG91 profile setup config (MSG91_PROFILE_SETUP_TEMPLATE_ID). Skipping.');
-            return false;
-        }
-
-        const phone = normalizeIndianWhatsappPhone(user?.phone || user?.mobileNumber);
+        const templates = getDefaultTemplates().profileSetup;
+        const phone = normalizeWhatsappPhone(user?.phone || user?.mobileNumber);
         if (!phone) {
             console.log('[WHATSAPP SERVICE] No valid phone number found for user:', user?._id);
             return false;
         }
 
-        const nameParamKey = process.env.MSG91_PROFILE_SETUP_NAME_PARAM ?? 'positional';
+        const activeTemplate = (getPreferredProvider() === 'meta' && isMetaConfigured())
+            ? templates.meta
+            : (templates.msg91 || templates.meta);
+
+        const nameParamKey = process.env.WHATSAPP_PROFILE_SETUP_NAME_PARAM || process.env.MSG91_PROFILE_SETUP_NAME_PARAM || 'positional';
         const isSimpleSingleVarTemplate =
-            templateId === 'welcome_message_after_profile_creation' ||
-            templateId === 'welcome_message_after_profile_setup' ||
+            SIMPLE_SINGLE_VAR_TEMPLATES.has(activeTemplate) ||
+            process.env.WHATSAPP_PROFILE_SETUP_MODE === 'simple' ||
             process.env.MSG91_PROFILE_SETUP_MODE === 'simple';
 
         let bodyParameters;
+        let logBody;
         if (isSimpleSingleVarTemplate) {
             const userName = sanitizeWhatsappParam(
                 user?.name && user.name !== 'User' ? user.name : 'Seeker',
@@ -303,92 +785,234 @@ exports.sendProfileSetupWhatsapp = async (user, targetPath = '/') => {
             );
             bodyParameters = [
                 nameParamKey && nameParamKey !== 'positional'
-                    ? { type: "text", text: userName, parameter_name: nameParamKey }
-                    : { type: "text", text: userName }
+                    ? { type: 'text', text: userName, parameter_name: nameParamKey }
+                    : { type: 'text', text: userName }
             ];
+            logBody = `Profile setup welcome sent to ${userName}`;
         } else {
             const summaryValues = await buildProfileKundliSummaryParams(user);
-            bodyParameters = summaryValues.map((value) => ({
-                type: "text",
-                text: value
-            }));
+            bodyParameters = summaryValues.map((value) => ({ type: 'text', text: value }));
+            logBody = `Birth profile Kundli summary sent to ${summaryValues[0]} (Lagna: ${summaryValues[6]}, ${summaryValues[7]})`;
         }
 
-        const components = [
-            {
-                type: "body",
-                parameters: bodyParameters
-            }
-        ];
+        const components = [{ type: 'body', parameters: bodyParameters }];
+        const isDynamicBtn =
+            process.env.WHATSAPP_PROFILE_SETUP_BUTTON_DYNAMIC === 'true' ||
+            process.env.MSG91_PROFILE_SETUP_BUTTON_DYNAMIC === 'true';
 
-        // Enable when the MSG91 template uses a dynamic URL button like https://way2astro.com/{{1}}
-        if (process.env.MSG91_PROFILE_SETUP_BUTTON_DYNAMIC === 'true') {
+        if (isDynamicBtn) {
             const safePath = targetPath.startsWith('/') ? targetPath : `/${targetPath}`;
             const buttonSuffix = safePath === '/' ? 'open' : `open?to=${encodeURIComponent(safePath)}`;
             components.push({
-                type: "button",
-                sub_type: "url",
-                index: "0",
-                parameters: [
-                    { type: "text", text: buttonSuffix }
-                ]
+                type: 'button',
+                sub_type: 'url',
+                index: '0',
+                parameters: [{ type: 'text', text: buttonSuffix }]
             });
         }
 
-        return await sendMsg91TemplateMessage({
+        const result = await sendTemplateMessage({
             toPhone: phone,
-            templateId,
+            templateName: templates.meta,
+            msg91TemplateName: templates.msg91,
+            languageCode: templates.language,
             components,
-            logLabel: 'Profile setup WhatsApp'
+            category: 'utility',
+            logLabel: 'Profile setup WhatsApp',
+            logBody,
+            userId: user?._id || null
         });
+
+        return Boolean(result.success);
     } catch (error) {
-        console.error('[WHATSAPP SERVICE] Error sending profile setup WhatsApp:', {
-            error: error.response?.data || error.message,
-            status: error.response?.status
-        });
+        console.error('[WHATSAPP SERVICE] Error sending profile setup WhatsApp:', error.message);
         return false;
     }
 };
 
+/**
+ * Utility: Simple Welcome Message (Meta: `welcome_message_after_profile_creation`, en)
+ */
+exports.sendSimpleWelcomeWhatsapp = async (user, targetPath = '/') => {
+    const templates = getDefaultTemplates().simpleWelcome;
+    const phone = normalizeWhatsappPhone(user?.phone || user?.mobileNumber);
+    if (!phone) return { success: false, error: 'No valid phone number found' };
+
+    const userName = sanitizeWhatsappParam(user?.name && user.name !== 'User' ? user.name : 'Seeker', 'Seeker', 60);
+    const components = [{ type: 'body', parameters: [{ type: 'text', text: userName }] }];
+
+    if (process.env.WHATSAPP_SIMPLE_WELCOME_BUTTON_DYNAMIC === 'true') {
+        const safePath = targetPath.startsWith('/') ? targetPath : `/${targetPath}`;
+        const buttonSuffix = safePath === '/' ? 'open' : `open?to=${encodeURIComponent(safePath)}`;
+        components.push({
+            type: 'button',
+            sub_type: 'url',
+            index: '0',
+            parameters: [{ type: 'text', text: buttonSuffix }]
+        });
+    }
+
+    return sendTemplateMessage({
+        toPhone: phone,
+        templateName: templates.meta,
+        msg91TemplateName: templates.msg91,
+        languageCode: templates.language,
+        components,
+        category: 'utility',
+        logLabel: 'Simple welcome WhatsApp',
+        logBody: `Welcome message sent to ${userName}`,
+        userId: user?._id || null
+    });
+};
+
+/**
+ * Utility: First-Login Incomplete Profile Reminder (Meta: `welcome_message_after_first_login`, en)
+ */
 exports.sendFirstLoginProfileReminderWhatsapp = async (user, targetPath = '/') => {
     try {
-        const templateId = process.env.MSG91_FIRST_LOGIN_REMINDER_TEMPLATE_ID;
-        if (!templateId) {
-            console.log('[WHATSAPP SERVICE] Missing MSG91_FIRST_LOGIN_REMINDER_TEMPLATE_ID. Skipping reminder.');
+        const templates = getDefaultTemplates().firstLoginReminder;
+        if (!templates.meta && !templates.msg91) {
+            console.log('[WHATSAPP SERVICE] Missing first-login reminder template name. Skipping.');
             return false;
         }
 
-        const phone = normalizeIndianWhatsappPhone(user?.phone || user?.mobileNumber);
+        const phone = normalizeWhatsappPhone(user?.phone || user?.mobileNumber);
         if (!phone) {
             console.log('[WHATSAPP SERVICE] No valid phone number found for first-login reminder:', user?._id);
             return false;
         }
 
         const components = [];
-        if (process.env.MSG91_FIRST_LOGIN_BUTTON_DYNAMIC === 'true') {
+        const isDynamicBtn =
+            process.env.WHATSAPP_FIRST_LOGIN_BUTTON_DYNAMIC === 'true' ||
+            process.env.MSG91_FIRST_LOGIN_BUTTON_DYNAMIC === 'true';
+
+        if (isDynamicBtn) {
             const safePath = targetPath.startsWith('/') ? targetPath : `/${targetPath}`;
             const buttonSuffix = safePath === '/' ? 'open' : `open?to=${encodeURIComponent(safePath)}`;
             components.push({
-                type: "button",
-                sub_type: "url",
-                index: "0",
-                parameters: [
-                    { type: "text", text: buttonSuffix }
-                ]
+                type: 'button',
+                sub_type: 'url',
+                index: '0',
+                parameters: [{ type: 'text', text: buttonSuffix }]
             });
         }
 
-        return await sendMsg91TemplateMessage({
+        const result = await sendTemplateMessage({
             toPhone: phone,
-            templateId,
+            templateName: templates.meta,
+            msg91TemplateName: templates.msg91,
+            languageCode: templates.language,
             components,
-            logLabel: 'First-login profile reminder WhatsApp'
+            category: 'utility',
+            logLabel: 'First-login profile reminder WhatsApp',
+            logBody: 'Incomplete profile setup reminder sent',
+            userId: user?._id || null
         });
+
+        return Boolean(result.success);
     } catch (error) {
-        console.error('[WHATSAPP SERVICE] Error sending first-login profile reminder WhatsApp:', {
-            error: error.response?.data || error.message,
-            status: error.response?.status
-        });
+        console.error('[WHATSAPP SERVICE] Error sending first-login profile reminder WhatsApp:', error.message);
         return false;
     }
 };
+
+/**
+ * Marketing: Reusable Marketing Template Sender
+ */
+exports.sendMarketingTemplateWhatsapp = async ({
+    toPhone,
+    templateName,
+    languageCode = 'en',
+    components = null,
+    headerText = null,
+    headerImageUrl = null,
+    bodyParams = [],
+    buttonParams = [],
+    buttonSubType = 'url',
+    buttonIndex = '0',
+    sentBy = null,
+    category = 'marketing'
+}) => {
+    const resolvedTemplate = String(templateName || getDefaultTemplates().marketing.meta || '').trim();
+    if (!resolvedTemplate) {
+        return {
+            success: false,
+            error: 'No marketing template specified. Pass templateName or set META_WHATSAPP_MARKETING_TEMPLATE in .env.'
+        };
+    }
+
+    const finalComponents = Array.isArray(components) && components.length > 0
+        ? components
+        : buildTemplateComponents({ headerText, headerImageUrl, bodyParams, buttonParams, buttonSubType, buttonIndex });
+
+    const bodyPreview = bodyParams?.length
+        ? `Marketing template "${resolvedTemplate}" • Params: ${bodyParams.join(' | ')}`
+        : `Marketing template "${resolvedTemplate}"`;
+
+    return sendTemplateMessage({
+        toPhone,
+        templateName: resolvedTemplate,
+        msg91TemplateName: resolvedTemplate,
+        languageCode: languageCode || 'en',
+        components: finalComponents,
+        category,
+        logLabel: `${category === 'marketing' ? 'Marketing' : 'Template'} WhatsApp (${resolvedTemplate})`,
+        logBody: bodyPreview,
+        sentBy
+    });
+};
+
+/**
+ * Fetch approved/pending message templates directly from Meta Graph API.
+ */
+exports.fetchMetaTemplates = async () => {
+    const { accessToken, wabaId, apiVersion } = getMetaConfig();
+    if (!accessToken || !wabaId) {
+        return {
+            success: false,
+            error: 'META_WHATSAPP_ACCESS_TOKEN and META_WHATSAPP_WABA_ID are required to list templates from Meta.'
+        };
+    }
+
+    try {
+        const url = `https://graph.facebook.com/${apiVersion}/${wabaId}/message_templates?limit=100`;
+        const response = await axios.get(url, {
+            headers: { Authorization: `Bearer ${accessToken}` },
+            timeout: 15000
+        });
+        return { success: true, templates: response.data?.data || [] };
+    } catch (err) {
+        const errMeta = err.response?.data?.error;
+        return {
+            success: false,
+            error: errMeta?.message || err.message,
+            code: errMeta?.code ? String(errMeta.code) : null
+        };
+    }
+};
+
+exports.getProviderStatus = () => {
+    const meta = getMetaConfig();
+    return {
+        preferredProvider: getPreferredProvider(),
+        metaConfigured: isMetaConfigured(),
+        metaWabaConfigured: Boolean(meta.wabaId),
+        metaWebhookVerifyConfigured: Boolean(meta.verifyToken),
+        metaSignatureVerifyConfigured: Boolean(meta.appSecret),
+        metaApiVersion: meta.apiVersion,
+        msg91Configured: isMsg91Configured(),
+        fallbackToMsg91: shouldFallbackToMsg91(),
+        templates: getDefaultTemplates(),
+        bookingParamStyle: String(process.env.WHATSAPP_BOOKING_PARAM_STYLE || 'named').toLowerCase()
+    };
+};
+
+exports.buildProfileKundliSummaryParams = buildProfileKundliSummaryParams;
+exports.buildTemplateComponents = buildTemplateComponents;
+exports.normalizeWhatsappPhone = normalizeWhatsappPhone;
+exports.hasFirstLoginReminderTemplate = hasFirstLoginReminderTemplate;
+exports.findUserIdByPhone = findUserIdByPhone;
+exports.sendTemplateMessage = sendTemplateMessage;
+exports.sendTextMessage = sendTextMessage;
+exports.getMetaConfig = getMetaConfig;

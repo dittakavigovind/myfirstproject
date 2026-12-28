@@ -9,4 +9,8 @@ router.post('/agora', webhookController.handleAgoraWebhook);
 // Razorpay Webhook
 router.post('/razorpay', webhookController.handleRazorpayWebhook);
 
+// Meta WhatsApp Cloud API Webhook (verification + inbound messages & delivery statuses)
+router.get('/whatsapp', webhookController.verifyWhatsappWebhook);
+router.post('/whatsapp', webhookController.handleWhatsappWebhook);
+
 module.exports = router;

@@ -2,9 +2,9 @@ const OtpVerification = require('../models/OtpVerification');
 const User = require('../models/User');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
-const axios = require('axios');
 const mongoose = require('mongoose');
 const { getDeviceInfo } = require('../utils/deviceUtils');
+const whatsappService = require('../services/whatsappService');
 
 const ADMIN_ROLES = ['admin', 'manager', 'super_admin', 'support_admin', 'finance_admin'];
 
@@ -74,66 +74,26 @@ exports.sendWhatsappOtp = async (req, res) => {
             return res.status(200).json({ success: true, message: 'Test OTP generated (123456)' });
         }
 
-        // 5. Send via MSG91 WhatsApp API
-        const msg91AuthKey = process.env.MSG91_AUTH_KEY;
-        const templateId = process.env.MSG91_WHATSAPP_TEMPLATE_ID;
-        const senderId = process.env.MSG91_SENDER_ID;
+        // 5. Send via WhatsApp Service (Meta Cloud API Direct with optional MSG91 fallback)
+        const sendResult = await whatsappService.sendOtpWhatsapp(mobile_number, otp);
+        if (!sendResult.success) {
+            return res.status(500).json({
+                success: false,
+                message: 'Failed to send OTP',
+                error: sendResult.error
+            });
+        }
 
-        // Construct Payload for MSG91 WhatsApp (Based on user's known working structure)
-        const whatsappPayload = {
-            integrated_number: senderId,
-            content_type: "template",
-            payload: {
-                messaging_product: "whatsapp",
-                to: mobile_number.replace('+', ''),
-                type: "template",
-                template: {
-                    name: templateId,
-                    language: {
-                        code: "en",
-                        policy: "deterministic"
-                    },
-                    components: [
-                        {
-                            type: "body",
-                            parameters: [
-                                {
-                                    type: "text",
-                                    text: otp
-                                }
-                            ]
-                        },
-                        {
-                            type: "button",
-                            sub_type: "url",
-                            index: "0",
-                            parameters: [
-                                {
-                                    type: "text",
-                                    text: otp
-                                }
-                            ]
-                        }
-                    ]
-                }
-            }
-        };
-
-
-        const response = await axios.post(
-            'https://api.msg91.com/api/v5/whatsapp/whatsapp-outbound-message/',
-            whatsappPayload,
-            { headers: { authkey: msg91AuthKey, 'Content-Type': 'application/json' } }
-        );
-
-
-        res.status(200).json({ success: true, message: 'OTP sent via WhatsApp' });
+        res.status(200).json({
+            success: true,
+            message: 'OTP sent via WhatsApp',
+            provider: sendResult.provider
+        });
 
     } catch (error) {
         console.error('Send OTP Error Detailed:', {
             error: error.response?.data || error.message,
-            status: error.response?.status,
-            config: error.config?.data
+            status: error.response?.status
         });
         res.status(500).json({ success: false, message: 'Failed to send OTP', error: error.response?.data?.message || error.message });
     }
