@@ -43,6 +43,87 @@ exports.getStatus = async (req, res) => {
 };
 
 /**
+ * GET /api/whatsapp/logs
+ * Paginated flat log of all inbound and outbound WhatsApp messages with filters.
+ */
+exports.getMessageLogs = async (req, res) => {
+    try {
+        const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+        const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 200);
+        const search = String(req.query.search || '').trim();
+        const direction = String(req.query.direction || '').trim().toLowerCase();
+        const category = String(req.query.category || '').trim().toLowerCase();
+        const status = String(req.query.status || '').trim().toLowerCase();
+        const provider = String(req.query.provider || '').trim().toLowerCase();
+        const from = req.query.from ? new Date(req.query.from) : null;
+        const to = req.query.to ? new Date(req.query.to) : null;
+
+        const filter = {};
+        if (['inbound', 'outbound'].includes(direction)) filter.direction = direction;
+        if (['authentication', 'utility', 'marketing', 'service'].includes(category)) filter.category = category;
+        if (['received', 'queued', 'sent', 'delivered', 'read', 'failed'].includes(status)) filter.status = status;
+        if (['meta', 'msg91'].includes(provider)) filter.provider = provider;
+
+        if ((from && !Number.isNaN(from.getTime())) || (to && !Number.isNaN(to.getTime()))) {
+            filter.timestamp = {};
+            if (from && !Number.isNaN(from.getTime())) filter.timestamp.$gte = from;
+            if (to && !Number.isNaN(to.getTime())) {
+                // Include the full end date
+                const endOfDay = new Date(to);
+                if (String(req.query.to).length <= 10) {
+                    endOfDay.setHours(23, 59, 59, 999);
+                }
+                filter.timestamp.$lte = endOfDay;
+            }
+        }
+
+        if (search) {
+            const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            filter.$or = [
+                { phone: { $regex: escaped, $options: 'i' } },
+                { contactName: { $regex: escaped, $options: 'i' } },
+                { body: { $regex: escaped, $options: 'i' } },
+                { templateName: { $regex: escaped, $options: 'i' } },
+                { errorMessage: { $regex: escaped, $options: 'i' } }
+            ];
+        }
+
+        const [total, logs, summaryRows] = await Promise.all([
+            WhatsappMessage.countDocuments(filter),
+            WhatsappMessage.find(filter)
+                .sort({ timestamp: -1 })
+                .skip((page - 1) * limit)
+                .limit(limit)
+                .populate('user', 'name email phone')
+                .populate('sentBy', 'name email')
+                .lean(),
+            WhatsappMessage.aggregate([
+                { $match: filter },
+                { $group: { _id: '$status', count: { $sum: 1 } } }
+            ])
+        ]);
+
+        const statusCounts = {};
+        for (const row of summaryRows) {
+            statusCounts[row._id] = row.count;
+        }
+
+        res.json({
+            success: true,
+            logs,
+            total,
+            page,
+            limit,
+            totalPages: Math.max(Math.ceil(total / limit), 1),
+            statusCounts
+        });
+    } catch (err) {
+        console.error('[WHATSAPP CONTROLLER] getMessageLogs error:', err);
+        res.status(500).json({ success: false, message: 'Failed to load WhatsApp logs' });
+    }
+};
+
+/**
  * GET /api/whatsapp/templates
  * Lists templates directly from Meta WABA (if META_WHATSAPP_WABA_ID + token are configured).
  */

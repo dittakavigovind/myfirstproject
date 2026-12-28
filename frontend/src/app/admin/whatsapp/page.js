@@ -6,7 +6,7 @@ import { useAuth } from '../../../context/AuthContext';
 import {
     MessageCircle, Send, RefreshCw, Search, Check, CheckCheck, AlertCircle,
     Copy, Clock, Reply, X, Plus, Trash2, Megaphone, Inbox, User, ShieldCheck,
-    ExternalLink
+    ExternalLink, ScrollText, Download, ChevronLeft, ChevronRight, ArrowDownLeft, ArrowUpRight
 } from 'lucide-react';
 
 function formatTimeShort(ts) {
@@ -78,7 +78,7 @@ const QUICK_TEMPLATES = [
 
 export default function AdminWhatsappPage() {
     const { user } = useAuth();
-    const [activeTab, setActiveTab] = useState('inbox'); // 'inbox' | 'templates'
+    const [activeTab, setActiveTab] = useState('inbox'); // 'inbox' | 'logs' | 'templates'
 
     // Provider status
     const [statusInfo, setStatusInfo] = useState(null);
@@ -121,6 +121,23 @@ export default function AdminWhatsappPage() {
     });
     const [sendingTemplate, setSendingTemplate] = useState(false);
     const [templateResult, setTemplateResult] = useState(null);
+
+    // Message Logs state
+    const [logs, setLogs] = useState([]);
+    const [loadingLogs, setLoadingLogs] = useState(false);
+    const [logsPage, setLogsPage] = useState(1);
+    const [logsTotalPages, setLogsTotalPages] = useState(1);
+    const [logsTotal, setLogsTotal] = useState(0);
+    const [logsStatusCounts, setLogsStatusCounts] = useState({});
+    const [logFilters, setLogFilters] = useState({
+        search: '',
+        direction: '',
+        category: '',
+        status: '',
+        provider: '',
+        from: '',
+        to: ''
+    });
 
     const loadStatus = useCallback(async () => {
         try {
@@ -175,6 +192,68 @@ export default function AdminWhatsappPage() {
             if (!silent) setLoadingThread(false);
         }
     }, [loadConversations, loadStatus]);
+
+    const loadLogs = useCallback(async (pageOverride = null) => {
+        const targetPage = pageOverride || logsPage;
+        setLoadingLogs(true);
+        try {
+            const params = new URLSearchParams();
+            params.set('page', String(targetPage));
+            params.set('limit', '50');
+            Object.entries(logFilters).forEach(([k, v]) => {
+                if (v && String(v).trim()) params.set(k, String(v).trim());
+            });
+            const res = await API.get(`/whatsapp/logs?${params.toString()}`);
+            if (res.data?.success) {
+                setLogs(res.data.logs || []);
+                setLogsTotal(res.data.total || 0);
+                setLogsPage(res.data.page || targetPage);
+                setLogsTotalPages(res.data.totalPages || 1);
+                setLogsStatusCounts(res.data.statusCounts || {});
+            }
+        } catch (err) {
+            console.error('Failed to load WhatsApp logs:', err);
+        } finally {
+            setLoadingLogs(false);
+        }
+    }, [logsPage, logFilters]);
+
+    useEffect(() => {
+        if (user && ['admin', 'manager'].includes(user.role) && activeTab === 'logs') {
+            loadLogs();
+        }
+    }, [user, activeTab, loadLogs]);
+
+    const handleExportLogsCsv = () => {
+        const headers = ['Timestamp', 'Mobile', 'Contact/User', 'Direction', 'Category', 'Template', 'Message', 'Provider', 'Status', 'Error'];
+        const escapeCsv = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+        const rows = logs.map((row) => [
+            row.timestamp ? new Date(row.timestamp).toLocaleString('en-IN') : '',
+            `+${row.phone || ''}`,
+            row.contactName || row.user?.name || '',
+            row.direction || '',
+            row.category || '',
+            row.templateName || '',
+            row.body || `[${row.type || 'message'}]`,
+            row.provider || '',
+            row.status || '',
+            row.errorMessage ? `${row.errorCode ? `[${row.errorCode}] ` : ''}${row.errorMessage}` : ''
+        ].map(escapeCsv).join(','));
+        const csv = [headers.join(','), ...rows].join('\n');
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `whatsapp-logs-page-${logsPage}.csv`;
+        a.click();
+        URL.revokeObjectURL(url);
+    };
+
+    const handleOpenThreadFromLog = (phone) => {
+        setActiveTab('inbox');
+        setSelectedPhone(phone);
+        loadThread(phone);
+    };
 
     useEffect(() => {
         if (user && ['admin', 'manager'].includes(user.role)) {
@@ -374,6 +453,7 @@ export default function AdminWhatsappPage() {
                                 loadStatus();
                                 loadConversations();
                                 if (selectedPhone) loadThread(selectedPhone);
+                                if (activeTab === 'logs') loadLogs();
                             }}
                             className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700"
                         >
@@ -402,6 +482,17 @@ export default function AdminWhatsappPage() {
                                     {stats.unreadCount}
                                 </span>
                             )}
+                        </button>
+                        <button
+                            onClick={() => setActiveTab('logs')}
+                            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-colors ${
+                                activeTab === 'logs'
+                                    ? 'bg-emerald-600 text-white shadow-sm'
+                                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                            }`}
+                        >
+                            <ScrollText size={15} />
+                            Message Logs
                         </button>
                         <button
                             onClick={() => setActiveTab('templates')}
@@ -715,7 +806,279 @@ export default function AdminWhatsappPage() {
                 </div>
             )}
 
-            {/* TAB 2: MARKETING / TEMPLATE SENDER */}
+            {/* TAB 2: MESSAGE LOGS */}
+            {activeTab === 'logs' && (
+                <div className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
+                    <div className="p-4 border-b border-slate-100 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div>
+                                <h2 className="text-base font-bold text-slate-900">Message Logs ({logsTotal})</h2>
+                                <p className="text-xs text-slate-500">
+                                    Chronological log of all inbound and outbound WhatsApp messages with mobile numbers, status, and errors. OTP codes are redacted for security.
+                                </p>
+                            </div>
+                            <div className="flex items-center gap-2 flex-wrap">
+                                {Object.entries(logsStatusCounts).map(([st, cnt]) => (
+                                    <span
+                                        key={st}
+                                        className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${
+                                            st === 'failed'
+                                                ? 'bg-red-50 text-red-700 border-red-200'
+                                                : st === 'read'
+                                                    ? 'bg-sky-50 text-sky-700 border-sky-200'
+                                                    : st === 'delivered'
+                                                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                                        : 'bg-slate-50 text-slate-600 border-slate-200'
+                                        }`}
+                                    >
+                                        {st}: {cnt}
+                                    </span>
+                                ))}
+                                <button
+                                    type="button"
+                                    onClick={handleExportLogsCsv}
+                                    disabled={logs.length === 0}
+                                    className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 disabled:opacity-50"
+                                >
+                                    <Download size={13} /> Export CSV
+                                </button>
+                            </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2">
+                            <div className="lg:col-span-2 relative">
+                                <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                                <input
+                                    type="text"
+                                    value={logFilters.search}
+                                    onChange={(e) => {
+                                        setLogsPage(1);
+                                        setLogFilters((f) => ({ ...f, search: e.target.value }));
+                                    }}
+                                    placeholder="Search phone, message, template..."
+                                    className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500"
+                                />
+                            </div>
+                            <select
+                                value={logFilters.direction}
+                                onChange={(e) => {
+                                    setLogsPage(1);
+                                    setLogFilters((f) => ({ ...f, direction: e.target.value }));
+                                }}
+                                className="text-xs border border-slate-200 rounded-lg px-2.5 py-1.5 bg-white"
+                            >
+                                <option value="">All Directions</option>
+                                <option value="outbound">Outbound</option>
+                                <option value="inbound">Inbound</option>
+                            </select>
+                            <select
+                                value={logFilters.category}
+                                onChange={(e) => {
+                                    setLogsPage(1);
+                                    setLogFilters((f) => ({ ...f, category: e.target.value }));
+                                }}
+                                className="text-xs border border-slate-200 rounded-lg px-2.5 py-1.5 bg-white"
+                            >
+                                <option value="">All Categories</option>
+                                <option value="authentication">Authentication</option>
+                                <option value="utility">Utility</option>
+                                <option value="marketing">Marketing</option>
+                                <option value="service">Service (Replies)</option>
+                            </select>
+                            <select
+                                value={logFilters.status}
+                                onChange={(e) => {
+                                    setLogsPage(1);
+                                    setLogFilters((f) => ({ ...f, status: e.target.value }));
+                                }}
+                                className="text-xs border border-slate-200 rounded-lg px-2.5 py-1.5 bg-white"
+                            >
+                                <option value="">All Statuses</option>
+                                <option value="delivered">Delivered</option>
+                                <option value="read">Read</option>
+                                <option value="sent">Sent</option>
+                                <option value="received">Received</option>
+                                <option value="failed">Failed</option>
+                            </select>
+                            <select
+                                value={logFilters.provider}
+                                onChange={(e) => {
+                                    setLogsPage(1);
+                                    setLogFilters((f) => ({ ...f, provider: e.target.value }));
+                                }}
+                                className="text-xs border border-slate-200 rounded-lg px-2.5 py-1.5 bg-white"
+                            >
+                                <option value="">All Providers</option>
+                                <option value="meta">Meta Direct</option>
+                                <option value="msg91">MSG91</option>
+                            </select>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                            <span>Date:</span>
+                            <input
+                                type="date"
+                                value={logFilters.from}
+                                onChange={(e) => {
+                                    setLogsPage(1);
+                                    setLogFilters((f) => ({ ...f, from: e.target.value }));
+                                }}
+                                className="text-xs border border-slate-200 rounded-lg px-2 py-1"
+                            />
+                            <span>to</span>
+                            <input
+                                type="date"
+                                value={logFilters.to}
+                                onChange={(e) => {
+                                    setLogsPage(1);
+                                    setLogFilters((f) => ({ ...f, to: e.target.value }));
+                                }}
+                                className="text-xs border border-slate-200 rounded-lg px-2 py-1"
+                            />
+                            {(logFilters.search || logFilters.direction || logFilters.category || logFilters.status || logFilters.provider || logFilters.from || logFilters.to) && (
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setLogsPage(1);
+                                        setLogFilters({ search: '', direction: '', category: '', status: '', provider: '', from: '', to: '' });
+                                    }}
+                                    className="text-emerald-700 hover:underline font-semibold ml-1"
+                                >
+                                    Clear filters
+                                </button>
+                            )}
+                        </div>
+                    </div>
+
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs">
+                            <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider text-[10px] border-b border-slate-200">
+                                <tr>
+                                    <th className="px-4 py-2.5">Time</th>
+                                    <th className="px-4 py-2.5">Mobile Number</th>
+                                    <th className="px-4 py-2.5">Dir</th>
+                                    <th className="px-4 py-2.5">Category / Template</th>
+                                    <th className="px-4 py-2.5">Message</th>
+                                    <th className="px-4 py-2.5">Provider</th>
+                                    <th className="px-4 py-2.5">Status</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                                {loadingLogs ? (
+                                    <tr>
+                                        <td colSpan={7} className="px-4 py-10 text-center text-slate-400">
+                                            Loading message logs...
+                                        </td>
+                                    </tr>
+                                ) : logs.length === 0 ? (
+                                    <tr>
+                                        <td colSpan={7} className="px-4 py-10 text-center text-slate-400">
+                                            No WhatsApp messages match the current filters.
+                                        </td>
+                                    </tr>
+                                ) : (
+                                    logs.map((row) => (
+                                        <tr key={row._id} className="hover:bg-slate-50 align-top">
+                                            <td className="px-4 py-2.5 text-slate-500 whitespace-nowrap">
+                                                {formatDateTime(row.timestamp)}
+                                            </td>
+                                            <td className="px-4 py-2.5 whitespace-nowrap">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleOpenThreadFromLog(row.phone)}
+                                                    className="font-mono font-semibold text-emerald-700 hover:underline text-left"
+                                                    title="Open conversation in Inbox"
+                                                >
+                                                    +{row.phone}
+                                                </button>
+                                                {(row.contactName || (row.user?.name && row.user.name !== 'User')) && (
+                                                    <div className="text-[11px] text-slate-500">
+                                                        {row.contactName || row.user?.name}
+                                                    </div>
+                                                )}
+                                            </td>
+                                            <td className="px-4 py-2.5 whitespace-nowrap">
+                                                {row.direction === 'inbound' ? (
+                                                    <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                                        <ArrowDownLeft size={11} /> IN
+                                                    </span>
+                                                ) : (
+                                                    <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
+                                                        <ArrowUpRight size={11} /> OUT
+                                                    </span>
+                                                )}
+                                            </td>
+                                            <td className="px-4 py-2.5 whitespace-nowrap">
+                                                <span className={`text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded border ${CATEGORY_STYLES[row.category] || 'bg-slate-100 text-slate-600 border-slate-200'}`}>
+                                                    {row.category}
+                                                </span>
+                                                {row.templateName && (
+                                                    <div className="font-mono text-[10px] text-slate-500 mt-1">{row.templateName}</div>
+                                                )}
+                                            </td>
+                                            <td className="px-4 py-2.5 max-w-md">
+                                                <p className="text-slate-800 whitespace-pre-wrap break-words">{row.body || `[${row.type}]`}</p>
+                                                {row.sentBy?.name && (
+                                                    <p className="text-[10px] text-slate-400 mt-0.5">Sent by {row.sentBy.name}</p>
+                                                )}
+                                                {row.status === 'failed' && row.errorMessage && (
+                                                    <p className="text-[10px] text-red-600 mt-1">
+                                                        {row.errorCode ? `[${row.errorCode}] ` : ''}{row.errorMessage}
+                                                    </p>
+                                                )}
+                                            </td>
+                                            <td className="px-4 py-2.5 whitespace-nowrap">
+                                                <span className="text-[10px] font-semibold uppercase text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded">
+                                                    {row.provider || 'meta'}
+                                                </span>
+                                            </td>
+                                            <td className="px-4 py-2.5 whitespace-nowrap">
+                                                <span className={`text-[10px] font-semibold capitalize px-2 py-0.5 rounded-full border ${
+                                                    row.status === 'failed'
+                                                        ? 'bg-red-50 text-red-700 border-red-200'
+                                                        : row.status === 'read'
+                                                            ? 'bg-sky-50 text-sky-700 border-sky-200'
+                                                            : row.status === 'delivered' || row.status === 'received'
+                                                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                                                : 'bg-slate-50 text-slate-600 border-slate-200'
+                                                }`}>
+                                                    {row.status}
+                                                </span>
+                                            </td>
+                                        </tr>
+                                    ))
+                                )}
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <div className="px-4 py-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+                        <span>
+                            Page {logsPage} of {logsTotalPages} ({logsTotal} total messages)
+                        </span>
+                        <div className="flex items-center gap-2">
+                            <button
+                                type="button"
+                                disabled={logsPage <= 1 || loadingLogs}
+                                onClick={() => setLogsPage((p) => Math.max(p - 1, 1))}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-50"
+                            >
+                                <ChevronLeft size={13} /> Prev
+                            </button>
+                            <button
+                                type="button"
+                                disabled={logsPage >= logsTotalPages || loadingLogs}
+                                onClick={() => setLogsPage((p) => Math.min(p + 1, logsTotalPages))}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-50"
+                            >
+                                Next <ChevronRight size={13} />
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* TAB 3: MARKETING / TEMPLATE SENDER */}
             {activeTab === 'templates' && (
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
                     <form

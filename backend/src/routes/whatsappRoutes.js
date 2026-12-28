@@ -8,6 +8,7 @@ router.use(protect, admin);
 
 router.get('/status', whatsappController.getStatus);
 router.get('/templates', whatsappController.getMetaTemplates);
+router.get('/logs', whatsappController.getMessageLogs);
 
 router.get('/conversations', whatsappController.getConversations);
 router.get('/conversations/:phone/messages', whatsappController.getConversationMessages);
