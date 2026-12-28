@@ -27,7 +27,7 @@ exports.sendWhatsappOtp = async (req, res) => {
 
         // Fast-path for test numbers (matches verifyWhatsappOtp, avoids unnecessary DB/MSG91 failures)
         const purePhone = String(mobile_number).replace(/\D/g, '');
-        const testNumbers = ['919948505111', '919491537320', '919849097924', '919032594469', '9032594469', '919999999999'];
+        const testNumbers = ['919948505111', '919491537320', '919849097924', '919999999999'];
 
         if (testNumbers.includes(purePhone)) {
             return res.status(200).json({ success: true, message: 'Test OTP generated (123456)' });
@@ -111,7 +111,7 @@ exports.verifyWhatsappOtp = async (req, res) => {
         // 1. Find latest valid OTP record
         const purePhone = mobile_number.replace(/\D/g, ''); // Strip all non-digits
         // Added 919999999999 for Google Play Review
-        const testNumbers = ['919948505111', '919491537320', '919849097924', '919032594469', '9032594469', '919999999999'];
+        const testNumbers = ['919948505111', '919491537320', '919849097924', '919999999999'];
         const isTestNumber = testNumbers.includes(purePhone) && String(otp) === '123456';
         
         let record = null;
