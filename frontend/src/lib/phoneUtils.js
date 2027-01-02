@@ -12,8 +12,9 @@ export const COUNTRY_CODES = [
 
 /**
  * Normalizes a phone number entered manually or via browser/OS autofill:
- * strips an autofilled country dial code (+91 / 91...) and any leading trunk '0'
- * before enforcing the country's maxLength.
+ * strips an autofilled country dial code (+91 / 91...) and any leading trunk '0'.
+ * Does not silently truncate beyond country.maxLength so invalid/mismatched
+ * international numbers fail validation instead of sending OTPs to wrong numbers.
  */
 export function normalizePhoneInput(rawValue, country) {
     const trimmed = String(rawValue || "").trim();
@@ -35,5 +36,5 @@ export function normalizePhoneInput(rawValue, country) {
 
     digits = digits.replace(/^0+/, "");
 
-    return digits.slice(0, country.maxLength);
+    return digits.slice(0, Math.max(15, country.maxLength));
 }

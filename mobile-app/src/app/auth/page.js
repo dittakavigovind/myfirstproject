@@ -77,10 +77,12 @@ function normalizePhoneInput(rawValue, country) {
         digits = digits.slice(dialDigits.length);
     }
 
-    // Strip national trunk prefix '0' (e.g. 09948505111 -> 9948505111) before applying maxLength
+    // Strip national trunk prefix '0' (e.g. 09948505111 -> 9948505111).
+    // Do not silently truncate beyond country.maxLength so invalid/mismatched
+    // international numbers fail validation instead of sending OTPs to wrong numbers.
     digits = digits.replace(/^0+/, "");
 
-    return digits.slice(0, country.maxLength);
+    return digits.slice(0, Math.max(15, country.maxLength));
 }
 
 function AuthPageContent() {

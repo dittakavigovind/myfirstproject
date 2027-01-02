@@ -7,6 +7,33 @@ const { getDeviceInfo } = require('../utils/deviceUtils');
 const whatsappService = require('../services/whatsappService');
 
 const ADMIN_ROLES = ['admin', 'manager', 'super_admin', 'support_admin', 'finance_admin'];
+const TEST_NUMBERS = ['919948505111', '919491537320', '919849097924', '919999999999'];
+const DIAL_CODE_LENGTHS = [
+    { code: '971', min: 9, max: 9 },
+    { code: '91', min: 10, max: 10 },
+    { code: '65', min: 8, max: 8 },
+    { code: '61', min: 9, max: 9 },
+    { code: '60', min: 9, max: 10 },
+    { code: '81', min: 10, max: 10 },
+    { code: '44', min: 10, max: 10 },
+    { code: '1', min: 10, max: 10 },
+];
+
+// Detects when a full 12-digit test number (e.g. 919948505111) was pasted/typed
+// into a national phone input and truncated to the selected country's max length
+// (producing e.g. +609199485051, +449199485051, +919199485051, +19199485051, +971919948505).
+function isTruncatedTestNumber(purePhone) {
+    for (const { code, min, max } of DIAL_CODE_LENGTHS) {
+        if (!purePhone.startsWith(code)) continue;
+        const localPart = purePhone.slice(code.length);
+        if (localPart.length >= min && localPart.length <= max) {
+            if (TEST_NUMBERS.some((t) => t.startsWith(localPart) && t !== localPart)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
 
 // Generate JWT
 const generateToken = (id, sessionVersion = 0) => {
@@ -27,10 +54,17 @@ exports.sendWhatsappOtp = async (req, res) => {
 
         // Fast-path for test numbers (matches verifyWhatsappOtp, avoids unnecessary DB/MSG91 failures)
         const purePhone = String(mobile_number).replace(/\D/g, '');
-        const testNumbers = ['919948505111', '919491537320', '919849097924', '919999999999'];
 
-        if (testNumbers.includes(purePhone)) {
+        if (TEST_NUMBERS.includes(purePhone) || (purePhone.length === 10 && TEST_NUMBERS.includes(`91${purePhone}`))) {
             return res.status(200).json({ success: true, message: 'Test OTP generated (123456)' });
+        }
+
+        if (isTruncatedTestNumber(purePhone)) {
+            console.warn(`--- [DEBUG] BLOCKED truncated/duplicated-prefix OTP target: ${purePhone} ---`);
+            return res.status(400).json({
+                success: false,
+                message: 'Please select the correct country code and enter the mobile number without repeating the country code.'
+            });
         }
 
         console.log('--- [DEBUG] CHECKING RATE LIMIT ---');
@@ -111,9 +145,8 @@ exports.verifyWhatsappOtp = async (req, res) => {
         // 1. Find latest valid OTP record
         const purePhone = mobile_number.replace(/\D/g, ''); // Strip all non-digits
         // Added 919999999999 for Google Play Review
-        const testNumbers = ['919948505111', '919491537320', '919849097924', '919999999999'];
-        const isTestNumber = testNumbers.includes(purePhone) && String(otp) === '123456';
-        
+        const isTestNumber = TEST_NUMBERS.includes(purePhone) && String(otp) === '123456';
+
         let record = null;
         if (!isTestNumber) {
             record = await OtpVerification.findOne({
