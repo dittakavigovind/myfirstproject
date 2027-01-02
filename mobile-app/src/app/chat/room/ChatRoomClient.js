@@ -2159,14 +2159,6 @@ export default function ChatRoomClient() {
                 isOpen={showAIInsights}
                 onClose={() => setShowAIInsights(false)}
                 userId={chatUser}
-                onTipSelect={(tip) => {
-                    setNewMessage(tip);
-                    setShowAIInsights(false);
-                    // optionally, focus the input if possible
-                    if (inputRef.current) {
-                        inputRef.current.focus();
-                    }
-                }}
             />
 
             {/* Low Balance Recharge Modal */}

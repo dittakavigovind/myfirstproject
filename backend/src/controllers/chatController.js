@@ -1,6 +1,7 @@
 const Chat = require('../models/Chat');
 const Message = require('../models/Message');
 const User = require('../models/User');
+const AiInsightService = require('../services/AiInsightService');
 
 // Get all chats for the logged-in user
 exports.getChats = async (req, res) => {
@@ -935,6 +936,13 @@ exports.endSessionApi = async (req, res) => {
             } catch (fsErr) {
                 console.error('Failed to update Firestore room on endSessionApi:', fsErr);
             }
+
+            // Generate AI Insights asynchronously (don't block API response)
+            if (updatedSession.sessionType === 'chat') {
+                AiInsightService.generateSessionSummary(updatedSession._id).catch(err => {
+                    console.error('AI Insight Generation Error (endSessionApi):', err);
+                });
+            }
         }
 
         res.status(200).json({ success: true, message: 'Session terminated successfully' });
@@ -1073,6 +1081,13 @@ exports.endAllSessions = async (req, res) => {
                 });
                 const sockets = await io.in(session.roomId).fetchSockets();
                 sockets.forEach(s => s.leave(session.roomId));
+            }
+
+            // Generate AI Insights asynchronously for completed chat sessions
+            if (session.sessionType === 'chat') {
+                AiInsightService.generateSessionSummary(session._id).catch(err => {
+                    console.error('AI Insight Generation Error (endAllSessions):', err);
+                });
             }
         }
         res.status(200).json({ success: true, message: 'All active sessions ended' });

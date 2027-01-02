@@ -1,17 +1,21 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Sparkles, AlertCircle, Star, Lightbulb, CheckCircle } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import api from "@/lib/api";
+import toast from "react-hot-toast";
 import { maskUserName } from "@/utils/maskUtils";
 
-export default function AIInsightsPanel({ userId, isOpen, onClose, onTipSelect }) {
+export default function AIInsightsPanel({ userId, isOpen, onClose }) {
     const [activeTab, setActiveTab] = useState("summary");
     const [loading, setLoading] = useState(true);
     const [insights, setInsights] = useState(null);
+    const [originalInsights, setOriginalInsights] = useState(null);
     const [showFullSummary, setShowFullSummary] = useState(false);
     const [showAllThemes, setShowAllThemes] = useState(false);
     const [selectedLanguage, setSelectedLanguage] = useState("English");
     const [isTranslating, setIsTranslating] = useState(false);
+    const translationReqIdRef = useRef(0);
+    const translationCacheRef = useRef({});
 
     useEffect(() => {
         if (isOpen && userId) {
@@ -21,11 +25,15 @@ export default function AIInsightsPanel({ userId, isOpen, onClose, onTipSelect }
 
     const fetchInsights = async () => {
         try {
+            translationReqIdRef.current += 1;
+            translationCacheRef.current = {};
             setLoading(true);
+            setIsTranslating(false);
             const id = typeof userId === 'object' ? userId._id : userId;
             const { data } = await api.get(`/astrologer/ai-insights/${id}`);
             if (data?.success) {
                 setInsights(data.data);
+                setOriginalInsights(data.data);
                 setSelectedLanguage("English");
             }
         } catch (error) {
@@ -37,26 +45,55 @@ export default function AIInsightsPanel({ userId, isOpen, onClose, onTipSelect }
 
     const handleLanguageChange = async (e) => {
         const lang = e.target.value;
-        setSelectedLanguage(lang);
+        const previousLanguage = selectedLanguage;
+        const reqId = ++translationReqIdRef.current;
+
         if (lang === "English") {
-            fetchInsights();
+            setSelectedLanguage("English");
+            setIsTranslating(false);
+            if (originalInsights) {
+                setInsights(originalInsights);
+            } else {
+                fetchInsights();
+            }
             return;
         }
 
+        if (translationCacheRef.current[lang]) {
+            setSelectedLanguage(lang);
+            setIsTranslating(false);
+            setInsights(translationCacheRef.current[lang]);
+            return;
+        }
+
+        setSelectedLanguage(lang);
         try {
             setIsTranslating(true);
             const id = typeof userId === 'object' ? userId._id : userId;
             const { data } = await api.post(`/astrologer/ai-insights/${id}/translate`, {
-                data: insights,
+                data: originalInsights || insights,
                 targetLanguage: lang
+            }, {
+                timeout: 45000, // Allow enough time for uncached LLM translation
+                silent: true
             });
-            if (data?.success) {
+            if (reqId !== translationReqIdRef.current) return;
+            if (data?.success && data?.data) {
+                translationCacheRef.current[lang] = data.data;
                 setInsights(data.data);
+            } else {
+                setSelectedLanguage(previousLanguage);
+                toast.error("Translation failed. Please try again.");
             }
         } catch (err) {
-            console.error("Translation failed:", err);
+            if (reqId !== translationReqIdRef.current) return;
+            console.warn("Translation failed:", err?.message || err);
+            setSelectedLanguage(previousLanguage);
+            toast.error("Translation timed out. Please try again.");
         } finally {
-            setIsTranslating(false);
+            if (reqId === translationReqIdRef.current) {
+                setIsTranslating(false);
+            }
         }
     };
 
@@ -94,25 +131,28 @@ export default function AIInsightsPanel({ userId, isOpen, onClose, onTipSelect }
     const displayThemes = showAllThemes ? themesList : themesList.slice(0, 5);
     const hasMoreThemes = themesList.length > 5;
 
-    // Stats variables
-    const rawLastConsultationDate = memory?.lastConsultationDate || summary?.createdAt;
+    // Stats variables (read from originalInsights so translations never corrupt dates/counts)
+    const statsMemory = originalInsights?.memory || memory;
+    const statsSummary = originalInsights?.latestSummary || summary;
+    const rawLastConsultationDate = statsMemory?.lastConsultationDate || statsSummary?.createdAt;
     const lastConsultationDateStr = rawLastConsultationDate
         ? new Date(rawLastConsultationDate).toLocaleDateString('en-GB', { year: 'numeric', month: 'short', day: 'numeric' }).toUpperCase() + " " + new Date(rawLastConsultationDate).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
         : 'N/A';
 
     const customerSince = (typeof userId === 'object' && userId.createdAt)
         ? new Date(userId.createdAt).toLocaleDateString('en-GB', { year: 'numeric', month: 'short', day: 'numeric' }).toUpperCase()
-        : (memory?.createdAt ? new Date(memory.createdAt).toLocaleDateString('en-GB', { year: 'numeric', month: 'short', day: 'numeric' }).toUpperCase() : 'Unknown');
+        : (statsMemory?.createdAt ? new Date(statsMemory.createdAt).toLocaleDateString('en-GB', { year: 'numeric', month: 'short', day: 'numeric' }).toUpperCase() : 'Unknown');
 
-    const totalConsultations = memory?.consultationCount || (summary ? 1 : 0);
+    const totalConsultations = statsMemory?.consultationCount || (statsSummary ? 1 : 0);
 
-    // Combine all tips into a single array for "Things to Note"
+    // Combine all astrologer-facing tips into a single deduplicated array
     let conversationTips = [];
     if (memory?.conversationTips) {
-        if (memory.conversationTips.openingQuestions) conversationTips.push(...memory.conversationTips.openingQuestions);
-        if (memory.conversationTips.followUpAreas) conversationTips.push(...memory.conversationTips.followUpAreas);
-        if (memory.conversationTips.reminders) conversationTips.push(...memory.conversationTips.reminders);
+        if (Array.isArray(memory.conversationTips.openingQuestions)) conversationTips.push(...memory.conversationTips.openingQuestions);
+        if (Array.isArray(memory.conversationTips.followUpAreas)) conversationTips.push(...memory.conversationTips.followUpAreas);
+        if (Array.isArray(memory.conversationTips.reminders)) conversationTips.push(...memory.conversationTips.reminders);
     }
+    conversationTips = [...new Set(conversationTips.filter(Boolean))];
 
     return (
         <AnimatePresence>
@@ -301,11 +341,10 @@ export default function AIInsightsPanel({ userId, isOpen, onClose, onTipSelect }
                                                     {conversationTips.map((tip, index) => (
                                                         <li
                                                             key={index}
-                                                            onClick={() => onTipSelect?.(tip)}
-                                                            className="flex gap-3 items-start p-2 -mx-2 rounded-xl cursor-pointer hover:bg-gray-50 dark:hover:bg-slate-800 active:bg-gray-100 dark:active:bg-slate-700 transition-colors"
+                                                            className="flex gap-3 items-start p-2 -mx-2 rounded-xl"
                                                         >
                                                             <CheckCircle size={18} className="text-emerald-500 dark:text-emerald-400 shrink-0 mt-0.5" />
-                                                            <span className="text-sm text-gray-600 dark:text-gray-300 leading-relaxed pointer-events-none">
+                                                            <span className="text-sm text-gray-600 dark:text-gray-300 leading-relaxed">
                                                                 {tip}
                                                             </span>
                                                         </li>

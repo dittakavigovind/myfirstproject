@@ -28,7 +28,9 @@ Frequent Questions: ${existingMemory.frequentQuestions?.join(', ') || 'None'}
 Important Guidance: ${existingMemory.importantGuidance?.join(', ') || 'None'}
 Consultation Count: ${existingMemory.consultationCount || 0}
 Last Consultation: ${existingMemory.lastConsultationDate || 'Unknown'}
-Opening Questions (Previous): ${existingMemory.conversationTips?.openingQuestions?.join(', ') || 'None'}`;
+Previous Opening Prompts: ${existingMemory.conversationTips?.openingQuestions?.join(' | ') || 'None'}
+Previous Follow-up Areas: ${existingMemory.conversationTips?.followUpAreas?.join(' | ') || 'None'}
+Previous Reminders: ${existingMemory.conversationTips?.reminders?.join(' | ') || 'None'}`;
     }
 
     const mergeResponse = await openai.chat.completions.create({
@@ -36,27 +38,22 @@ Opening Questions (Previous): ${existingMemory.conversationTips?.openingQuestion
         messages: [
             {
                 role: 'system',
-                content: `You are an AI assistant maintaining a continuous User Memory across sessions for an astrologer.
+                content: `You are an AI assistant preparing a continuous User Memory and PRIVATE PRE-SESSION BRIEFING NOTES for the ASTROLOGER (NOT for the user).
 You are given the EXISTING USER MEMORY and the newly generated LATEST SESSION SUMMARY.
 Your task is to:
-1. Synthesize the user's ongoing journey into a concise 'overallSummary'.
+1. Synthesize the user's ongoing journey into a concise third-person 'overallSummary' (e.g., "The user is navigating...").
 2. Extract 'themes' by merging new topics without duplicating existing ones.
-3. Preserve and update 'frequentQuestions' and 'importantGuidance' arrays based on recurring user questions and historically important guidance. Ensure you prioritize recent developments without losing critical historical context.
-4. Generate fresh 'conversationTips' specifically for the NEXT session based on this merged context.
+3. Preserve and update 'frequentQuestions' and 'importantGuidance' arrays based on recurring user questions and historically important guidance. Prioritize recent developments without losing critical historical context.
+4. Generate fresh 'conversationTips' written STRICTLY FOR THE ASTROLOGER to guide their NEXT session with this user.
 
-Rules for conversationTips:
-- Generate only actionable tips.
-- Avoid generic advice.
-- Do not repeat the same tips every session.
-- Focus on what has changed since the previous consultation.
-- Highlight areas requiring follow-up.
-- Remind the astrologer not to repeat previously provided guidance unless relevant.
-- Prioritize the user's strongest recurring concerns.
-- Maximum 5 tips.
-- Each tip should be short and scannable.
-- Return only the most useful recommendations for the next consultation.
+CRITICAL PERSPECTIVE RULES FOR conversationTips:
+- Audience: The ASTROLOGER reading private coaching notes BEFORE/DURING the session. NEVER the user!
+- Voice: Use concise imperative coaching phrasing directed at the astrologer (e.g., "Ask the user...", "Check whether...", "Follow up on...", "Acknowledge...", "Avoid repeating...").
+- FORBIDDEN: NEVER write from the user's first-person perspective! NEVER use "I", "me", or "my" referring to the user. NEVER write questions a user would ask the astrologer.
+- Total combined items across openingQuestions, followUpAreas, and reminders MUST be at most 5 short, scannable, actionable tips.
+- Focus on what changed in the latest session and what still needs follow-up.
 
-Do NOT endlessly concatenate strings. Replace old tips entirely with fresh, dynamic recommendations. Maintain concise, astrologer-friendly memory.`
+Do NOT endlessly concatenate strings. Replace old tips entirely with fresh, dynamic astrologer-facing recommendations.`
             },
             {
                 role: 'user',
