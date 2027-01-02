@@ -423,11 +423,15 @@ exports.updateCurrentAstrologer = async (req, res) => {
             return res.status(400).json({ message: 'Charges must be at least 15' });
         }
 
-        // Update Charges
+        // Update Charges (preserve admin-configured original/strikethrough prices)
+        const existingCharges = astrologer.charges || {};
         astrologer.charges = {
             chatPerMinute: chatC,
             callPerMinute: callC,
-            videoPerMinute: videoC
+            videoPerMinute: videoC,
+            originalChatPerMinute: existingCharges.originalChatPerMinute || 0,
+            originalCallPerMinute: existingCharges.originalCallPerMinute || 0,
+            originalVideoPerMinute: existingCharges.originalVideoPerMinute || 0,
         };
 
         // Note: isChatEnabled etc. might need to be stored in DB if we want to persist "availability" per channel
@@ -529,7 +533,10 @@ exports.createAstrologer = async (req, res) => {
             charges: {
                 chatPerMinute: chatC,
                 callPerMinute: callC,
-                videoPerMinute: videoC
+                videoPerMinute: videoC,
+                originalChatPerMinute: Math.max(0, parseFloat(charges?.originalChatPerMinute) || 0),
+                originalCallPerMinute: Math.max(0, parseFloat(charges?.originalCallPerMinute) || 0),
+                originalVideoPerMinute: Math.max(0, parseFloat(charges?.originalVideoPerMinute) || 0),
             },
             rating: rating || 0,
             isOnline: true,
@@ -589,7 +596,21 @@ exports.updateAstrologer = async (req, res) => {
             if ((chatC > 0 && chatC < 15) || (callC > 0 && callC < 15) || (videoC > 0 && videoC < 15)) {
                 return res.status(400).json({ message: 'Charges must be at least 15' });
             }
-            astrologer.charges = charges;
+            const existingCharges = astrologer.charges || {};
+            astrologer.charges = {
+                chatPerMinute: chatC,
+                callPerMinute: callC,
+                videoPerMinute: videoC,
+                originalChatPerMinute: charges.originalChatPerMinute !== undefined
+                    ? Math.max(0, parseFloat(charges.originalChatPerMinute) || 0)
+                    : (existingCharges.originalChatPerMinute || 0),
+                originalCallPerMinute: charges.originalCallPerMinute !== undefined
+                    ? Math.max(0, parseFloat(charges.originalCallPerMinute) || 0)
+                    : (existingCharges.originalCallPerMinute || 0),
+                originalVideoPerMinute: charges.originalVideoPerMinute !== undefined
+                    ? Math.max(0, parseFloat(charges.originalVideoPerMinute) || 0)
+                    : (existingCharges.originalVideoPerMinute || 0),
+            };
         }
         if (rating) astrologer.rating = rating;
         if (isOnline !== undefined) {
@@ -1274,11 +1295,21 @@ exports.getJaiminiKarakas = async (req, res) => {
  */
 exports.saveSavedChart = async (req, res) => {
     try {
-        const { name, date, time, place, lat, lng, timezone } = req.body;
+        const { name, gender, date, time, place, lat, lng, timezone } = req.body;
 
         if (!req.user) return res.status(401).json({ message: 'Unauthorized' });
-        if (!name || !date || !time) {
+
+        const trimmedName = typeof name === 'string' ? name.trim() : '';
+        if (trimmedName.length < 3) {
+            return res.status(400).json({ message: 'Name must be at least 3 characters long' });
+        }
+        if (!date || !time) {
             return res.status(400).json({ message: 'Name, Date, and Time are required' });
+        }
+
+        const normalizedGender = typeof gender === 'string' ? gender.trim().toLowerCase() : '';
+        if (!['male', 'female', 'other'].includes(normalizedGender)) {
+            return res.status(400).json({ message: 'Gender is required (male or female)' });
         }
 
         const userObj = await User.findById(req.user.id);
@@ -1286,7 +1317,16 @@ exports.saveSavedChart = async (req, res) => {
             return res.status(400).json({ message: 'Maximum limit of 2 profiles reached. Please remove one to add a new one.' });
         }
 
-        const newChart = { name, date, time, place, lat, lng, timezone: parseFloat(timezone) || 5.5 };
+        const newChart = {
+            name: trimmedName,
+            gender: normalizedGender,
+            date,
+            time,
+            place: place || '',
+            lat: lat !== undefined && lat !== '' ? Number(lat) : undefined,
+            lng: lng !== undefined && lng !== '' ? Number(lng) : undefined,
+            timezone: parseFloat(timezone) || 5.5
+        };
 
         const updatedUser = await User.findByIdAndUpdate(
             req.user.id,
@@ -1297,6 +1337,59 @@ exports.saveSavedChart = async (req, res) => {
         res.json({ success: true, message: 'Chart saved', data: updatedUser.savedCharts });
     } catch (error) {
         console.error('Save Chart Error:', error);
+        res.status(500).json({ message: 'Server Error' });
+    }
+};
+
+/**
+ * Update a Chart in Saved Charts (only allowed if no session has been initiated with it)
+ * PUT /api/astro/update-chart/:id
+ */
+exports.updateSavedChart = async (req, res) => {
+    try {
+        const { name, gender, date, time, place, lat, lng, timezone } = req.body;
+
+        if (!req.user) return res.status(401).json({ message: 'Unauthorized' });
+
+        const trimmedName = typeof name === 'string' ? name.trim() : '';
+        if (trimmedName.length < 3) {
+            return res.status(400).json({ message: 'Name must be at least 3 characters long' });
+        }
+        if (!date || !time) {
+            return res.status(400).json({ message: 'Name, Date, and Time are required' });
+        }
+
+        const normalizedGender = typeof gender === 'string' ? gender.trim().toLowerCase() : '';
+        if (!['male', 'female', 'other'].includes(normalizedGender)) {
+            return res.status(400).json({ message: 'Gender is required (male or female)' });
+        }
+
+        const userObj = await User.findById(req.user.id);
+        if (!userObj) return res.status(404).json({ message: 'User not found' });
+
+        const chart = userObj.savedCharts?.id(req.params.id);
+        if (!chart) {
+            return res.status(404).json({ message: 'Profile not found' });
+        }
+
+        if (chart.hasSession) {
+            return res.status(403).json({ message: 'This profile has already been used in a session and cannot be edited.' });
+        }
+
+        chart.name = trimmedName;
+        chart.gender = normalizedGender;
+        chart.date = date;
+        chart.time = time;
+        chart.place = place !== undefined ? place : chart.place;
+        chart.lat = lat !== undefined && lat !== '' ? Number(lat) : chart.lat;
+        chart.lng = lng !== undefined && lng !== '' ? Number(lng) : chart.lng;
+        chart.timezone = timezone !== undefined && timezone !== '' ? (parseFloat(timezone) || 5.5) : (chart.timezone || 5.5);
+
+        await userObj.save();
+
+        res.json({ success: true, message: 'Profile updated', data: userObj.savedCharts });
+    } catch (error) {
+        console.error('Update Chart Error:', error);
         res.status(500).json({ message: 'Server Error' });
     }
 };

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import api from "@/lib/api";
@@ -10,82 +10,104 @@ export function useConsultation() {
     const router = useRouter();
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState("");
+    const [pendingRequest, setPendingRequest] = useState(null); // { astrologerId, rate, mode, astrologerName }
 
-    const startChat = async (astrologerId, chatRate) => {
+    const openProfileSelector = useCallback((astrologerId, rate, mode, astrologerName = "") => {
         if (!user || user.isGuest) {
             router.push("/auth");
             return;
         }
 
-        setLoading(true);
-        setError("");
-
-        try {
-            // 1. Initial Balance Check (Frontend)
-            const minBalanceRequired = (chatRate || 10) * 3;
-            if ((user.walletBalance || 0) < minBalanceRequired) {
-                setError(`Insufficient balance. Minimum ₹${minBalanceRequired} (3 mins) required.`);
-                // Small delay before redirecting to wallet so user can read error
-                setTimeout(() => router.push("/wallet"), 2000);
-                return;
-            }
-
-            // 2. Call API to start paid chat
-            const { data } = await api.post("/chat/start-paid", { astrologerId });
-
-            if (data.success) {
-                // 3. Redirect to chat room
-                router.push(`/chat/room?id=${data.roomId}`);
-            } else {
-                setError(data.message || "Failed to start consultation.");
-            }
-        } catch (err) {
-            console.warn("Start Consultation Warning:", err);
-            setError(err.response?.data?.message || "Cosmic connection failed. Please try again.");
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    const startCall = async (astrologerId, callRate) => {
-        if (!user || user.isGuest) {
-            router.push("/auth");
+        const minBalanceRequired = (rate || (mode === 'audio' ? 20 : 10)) * 3;
+        if ((user.walletBalance || 0) < minBalanceRequired) {
+            setError(`Insufficient balance. Minimum ₹${minBalanceRequired} (3 mins) required.`);
+            setTimeout(() => router.push("/wallet"), 2000);
             return;
         }
 
+        setError("");
+        setPendingRequest({
+            astrologerId,
+            rate,
+            mode, // 'chat' | 'audio'
+            astrologerName: astrologerName || ""
+        });
+    }, [user, router]);
+
+    const startChat = useCallback((astrologerId, chatRate, astrologerName = "") => {
+        openProfileSelector(astrologerId, chatRate, 'chat', astrologerName);
+    }, [openProfileSelector]);
+
+    const startCall = useCallback((astrologerId, callRate, astrologerName = "") => {
+        openProfileSelector(astrologerId, callRate, 'audio', astrologerName);
+    }, [openProfileSelector]);
+
+    const closeProfileSheet = useCallback(() => {
+        if (loading) return;
+        setPendingRequest(null);
+        setError("");
+    }, [loading]);
+
+    const confirmConsultation = useCallback(async ({ selectedProfiles = [], isMatchMaking = false } = {}) => {
+        if (!pendingRequest) return;
+        const { astrologerId, rate, mode } = pendingRequest;
+        const isCall = mode === 'audio';
+
         setLoading(true);
         setError("");
 
         try {
-            // 1. Initial Balance Check (Frontend)
-            const minBalanceRequired = (callRate || 20) * 3;
-            if ((user.walletBalance || 0) < minBalanceRequired) {
+            // Re-verify balance before hitting the server
+            const minBalanceRequired = (rate || (isCall ? 20 : 10)) * 3;
+            if ((user?.walletBalance || 0) < minBalanceRequired) {
                 setError(`Insufficient balance. Minimum ₹${minBalanceRequired} (3 mins) required.`);
+                setPendingRequest(null);
                 setTimeout(() => router.push("/wallet"), 2000);
                 return;
             }
 
-            // 2. Call API to start paid call
-            const { data } = await api.post("/chat/start-paid", { astrologerId, sessionType: 'audio' });
+            const payload = {
+                astrologerId,
+                ...(isCall ? { sessionType: 'audio' } : {}),
+                selectedProfiles,
+                isMatchMaking: Boolean(isMatchMaking)
+            };
+
+            const { data } = await api.post("/chat/start-paid", payload);
 
             if (data.success) {
-                // 3. Dispatch event to open global call room
-                window.dispatchEvent(new CustomEvent('start-global-call', { detail: { roomId: data.roomId } }));
+                setPendingRequest(null);
+                if (isCall) {
+                    window.dispatchEvent(new CustomEvent('start-global-call', { detail: { roomId: data.roomId } }));
+                } else {
+                    router.push(`/chat/room?id=${data.roomId}`);
+                }
             } else {
-                setError(data.message || "Failed to start call.");
+                setError(data.message || (isCall ? "Failed to start call." : "Failed to start consultation."));
             }
         } catch (err) {
-            console.warn("Start Call Warning:", err);
+            console.warn(isCall ? "Start Call Warning:" : "Start Consultation Warning:", err);
             setError(err.response?.data?.message || "Cosmic connection failed. Please try again.");
         } finally {
             setLoading(false);
         }
+    }, [pendingRequest, user, router]);
+
+    const profileSheetProps = {
+        isOpen: Boolean(pendingRequest),
+        onClose: closeProfileSheet,
+        mode: pendingRequest?.mode === 'audio' ? 'call' : 'chat',
+        astrologerName: pendingRequest?.astrologerName || "",
+        onConfirm: confirmConsultation,
+        submitting: loading,
+        errorMessage: error
     };
 
     return {
         startChat,
         startCall,
         loading,
-        error
+        error,
+        profileSheetProps
     };
 }

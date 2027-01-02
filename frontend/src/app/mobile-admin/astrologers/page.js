@@ -64,7 +64,18 @@ export default function MobileAstroDashboard() {
     const [sortBy, setSortBy] = useState('default');
 
     const [editingAstro, setEditingAstro] = useState(null);
-    const [editForm, setEditForm] = useState({ commissionRate: 20, features: { chatEnabled: true, voiceEnabled: true, videoEnabled: true }, tdsPercentage: 10, pgPercentage: 2.5 });
+    const [editForm, setEditForm] = useState({
+        commissionRate: 20,
+        features: { chatEnabled: true, voiceEnabled: true, videoEnabled: true },
+        tdsPercentage: 10,
+        pgPercentage: 2.5,
+        chatPerMinute: '',
+        callPerMinute: '',
+        videoPerMinute: '',
+        originalChatPerMinute: '',
+        originalCallPerMinute: '',
+        originalVideoPerMinute: ''
+    });
     const [saving, setSaving] = useState(false);
 
     const [appConfig, setAppConfig] = useState(null);
@@ -140,6 +151,19 @@ export default function MobileAstroDashboard() {
     };
 
     const handleSave = async () => {
+        const chatC = Math.max(0, parseFloat(editForm.chatPerMinute) || 0);
+        const callC = Math.max(0, parseFloat(editForm.callPerMinute) || 0);
+        const videoC = Math.max(0, parseFloat(editForm.videoPerMinute) || 0);
+
+        if ((chatC > 0 && chatC < 15) || (callC > 0 && callC < 15) || (videoC > 0 && videoC < 15)) {
+            toast.error("Active prices must be at least ₹15/min (or 0 to disable).");
+            return;
+        }
+
+        const origChatC = Math.max(0, parseFloat(editForm.originalChatPerMinute) || 0);
+        const origCallC = Math.max(0, parseFloat(editForm.originalCallPerMinute) || 0);
+        const origVideoC = Math.max(0, parseFloat(editForm.originalVideoPerMinute) || 0);
+
         setSaving(true);
         try {
             // updateAstrologerSettings needs the 'userId' string representation if the backend expects the Astrologer's userId
@@ -153,9 +177,15 @@ export default function MobileAstroDashboard() {
                 badgeText: editForm.badgeText,
                 features: editForm.features,
                 tdsPercentage: Number(editForm.tdsPercentage),
-                pgPercentage: Number(editForm.pgPercentage)
+                pgPercentage: Number(editForm.pgPercentage),
+                chatPerMinute: chatC,
+                callPerMinute: callC,
+                videoPerMinute: videoC,
+                originalChatPerMinute: origChatC,
+                originalCallPerMinute: origCallC,
+                originalVideoPerMinute: origVideoC
             });
-            toast.success("Astrologer logic overridden successfully!");
+            toast.success("Astrologer settings & prices updated!");
 
             // local update
             setAstros(prev => prev.map(a =>
@@ -165,6 +195,15 @@ export default function MobileAstroDashboard() {
                     fakeFollowers: Number(editForm.fakeFollowers || 0),
                     badgeText: editForm.badgeText,
                     features: editForm.features,
+                    charges: {
+                        ...a.charges,
+                        chatPerMinute: chatC,
+                        callPerMinute: callC,
+                        videoPerMinute: videoC,
+                        originalChatPerMinute: origChatC,
+                        originalCallPerMinute: origCallC,
+                        originalVideoPerMinute: origVideoC
+                    },
                     userId: {
                         ...a.userId,
                         tdsPercentage: Number(editForm.tdsPercentage),
@@ -563,9 +602,9 @@ export default function MobileAstroDashboard() {
                                     </td>
                                     <td className="p-5">
                                         <div className="text-xs space-y-1">
-                                            <div className="flex justify-between w-28"><span className="text-slate-500">Call:</span> <span className="font-bold">₹{astro.charges?.callPerMinute || 0}</span></div>
-                                            <div className="flex justify-between w-28"><span className="text-slate-500">Video:</span> <span className="font-bold">₹{astro.charges?.videoPerMinute || 0}</span></div>
-                                            <div className="flex justify-between w-28"><span className="text-blue-500">Chat:</span> <span className="font-bold text-blue-400">₹{astro.charges?.chatPerMinute || 0}</span></div>
+                                            <div className="flex justify-between w-36"><span className="text-slate-500">Call:</span> <span className="font-bold">{astro.charges?.originalCallPerMinute > (astro.charges?.callPerMinute || 0) && <span className="line-through text-slate-500 font-normal mr-1">₹{astro.charges.originalCallPerMinute}</span>}₹{astro.charges?.callPerMinute || 0}</span></div>
+                                            <div className="flex justify-between w-36"><span className="text-slate-500">Video:</span> <span className="font-bold">{astro.charges?.originalVideoPerMinute > (astro.charges?.videoPerMinute || 0) && <span className="line-through text-slate-500 font-normal mr-1">₹{astro.charges.originalVideoPerMinute}</span>}₹{astro.charges?.videoPerMinute || 0}</span></div>
+                                            <div className="flex justify-between w-36"><span className="text-blue-500">Chat:</span> <span className="font-bold text-blue-400">{astro.charges?.originalChatPerMinute > (astro.charges?.chatPerMinute || 0) && <span className="line-through text-slate-500 font-normal mr-1">₹{astro.charges.originalChatPerMinute}</span>}₹{astro.charges?.chatPerMinute || 0}</span></div>
                                         </div>
                                     </td>
                                     <td className="p-5">
@@ -589,7 +628,13 @@ export default function MobileAstroDashboard() {
                                                     badgeText: astro.badgeText || '',
                                                     features: astro.features || { chatEnabled: true, voiceEnabled: true, videoEnabled: true },
                                                     tdsPercentage: astro.userId?.tdsPercentage !== undefined ? astro.userId.tdsPercentage : 10,
-                                                    pgPercentage: astro.userId?.pgPercentage !== undefined ? astro.userId.pgPercentage : 2.5
+                                                    pgPercentage: astro.userId?.pgPercentage !== undefined ? astro.userId.pgPercentage : 2.5,
+                                                    chatPerMinute: astro.charges?.chatPerMinute !== undefined ? String(astro.charges.chatPerMinute) : '',
+                                                    callPerMinute: astro.charges?.callPerMinute !== undefined ? String(astro.charges.callPerMinute) : '',
+                                                    videoPerMinute: astro.charges?.videoPerMinute !== undefined ? String(astro.charges.videoPerMinute) : '',
+                                                    originalChatPerMinute: astro.charges?.originalChatPerMinute > 0 ? String(astro.charges.originalChatPerMinute) : '',
+                                                    originalCallPerMinute: astro.charges?.originalCallPerMinute > 0 ? String(astro.charges.originalCallPerMinute) : '',
+                                                    originalVideoPerMinute: astro.charges?.originalVideoPerMinute > 0 ? String(astro.charges.originalVideoPerMinute) : ''
                                                 });
                                             }}
                                             className="inline-flex items-center gap-2 px-3 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-lg transition text-sm font-medium border border-slate-700"
@@ -685,6 +730,119 @@ export default function MobileAstroDashboard() {
                                         <Percent className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500" size={16} />
                                     </div>
                                     <p className="text-[10px] text-slate-500 mt-1 leading-tight">Gateway fees off Payout</p>
+                                </div>
+                            </div>
+
+                            <div className="space-y-3 border-t border-slate-800 pt-4">
+                                <div>
+                                    <label className="block text-xs font-bold text-slate-300 mb-1.5">Active Prices (₹/min — Min ₹15)</label>
+                                    <div className="grid grid-cols-3 gap-2">
+                                        <div>
+                                            <span className="block text-[10px] text-blue-400 mb-1">Chat</span>
+                                            <input
+                                                type="number"
+                                                min="0"
+                                                value={editForm.chatPerMinute}
+                                                onChange={(e) => setEditForm({ ...editForm, chatPerMinute: e.target.value })}
+                                                className="w-full bg-slate-950 border border-slate-800 text-white p-2 rounded-xl focus:ring-2 focus:ring-blue-500/50 text-sm font-bold"
+                                                placeholder="Min 15"
+                                            />
+                                        </div>
+                                        <div>
+                                            <span className="block text-[10px] text-emerald-400 mb-1">Call</span>
+                                            <input
+                                                type="number"
+                                                min="0"
+                                                value={editForm.callPerMinute}
+                                                onChange={(e) => setEditForm({ ...editForm, callPerMinute: e.target.value })}
+                                                className="w-full bg-slate-950 border border-slate-800 text-white p-2 rounded-xl focus:ring-2 focus:ring-emerald-500/50 text-sm font-bold"
+                                                placeholder="Min 15"
+                                            />
+                                        </div>
+                                        <div>
+                                            <span className="block text-[10px] text-purple-400 mb-1">Video</span>
+                                            <input
+                                                type="number"
+                                                min="0"
+                                                value={editForm.videoPerMinute}
+                                                onChange={(e) => setEditForm({ ...editForm, videoPerMinute: e.target.value })}
+                                                className="w-full bg-slate-950 border border-slate-800 text-white p-2 rounded-xl focus:ring-2 focus:ring-purple-500/50 text-sm font-bold"
+                                                placeholder="Min 15"
+                                            />
+                                        </div>
+                                    </div>
+                                    <p className="text-[10px] text-slate-500 mt-1 leading-tight">
+                                        Syncs directly with the astrologer profile &amp; billing charges.
+                                    </p>
+                                </div>
+
+                                <div>
+                                    <label className="block text-xs font-bold text-slate-300 mb-1.5">Strikethrough Discount Prices (₹/min)</label>
+                                    <div className="grid grid-cols-3 gap-2">
+                                        <div>
+                                            <span className="block text-[10px] text-slate-400 mb-1">Chat (₹{parseFloat(editForm.chatPerMinute) || 0})</span>
+                                            <input
+                                                type="number"
+                                                min="0"
+                                                value={editForm.originalChatPerMinute}
+                                                onChange={(e) => setEditForm({ ...editForm, originalChatPerMinute: e.target.value })}
+                                                className="w-full bg-slate-950 border border-slate-800 text-white p-2 rounded-xl focus:ring-2 focus:ring-blue-500/50 text-sm font-bold"
+                                                placeholder="e.g. 32"
+                                            />
+                                        </div>
+                                        <div>
+                                            <span className="block text-[10px] text-slate-400 mb-1">Call (₹{parseFloat(editForm.callPerMinute) || 0})</span>
+                                            <input
+                                                type="number"
+                                                min="0"
+                                                value={editForm.originalCallPerMinute}
+                                                onChange={(e) => setEditForm({ ...editForm, originalCallPerMinute: e.target.value })}
+                                                className="w-full bg-slate-950 border border-slate-800 text-white p-2 rounded-xl focus:ring-2 focus:ring-emerald-500/50 text-sm font-bold"
+                                                placeholder="e.g. 32"
+                                            />
+                                        </div>
+                                        <div>
+                                            <span className="block text-[10px] text-slate-400 mb-1">Video (₹{parseFloat(editForm.videoPerMinute) || 0})</span>
+                                            <input
+                                                type="number"
+                                                min="0"
+                                                value={editForm.originalVideoPerMinute}
+                                                onChange={(e) => setEditForm({ ...editForm, originalVideoPerMinute: e.target.value })}
+                                                className="w-full bg-slate-950 border border-slate-800 text-white p-2 rounded-xl focus:ring-2 focus:ring-purple-500/50 text-sm font-bold"
+                                                placeholder="e.g. 40"
+                                            />
+                                        </div>
+                                    </div>
+                                    {(() => {
+                                        const c = parseFloat(editForm.chatPerMinute) || 0;
+                                        const oc = parseFloat(editForm.originalChatPerMinute) || 0;
+                                        const a = parseFloat(editForm.callPerMinute) || 0;
+                                        const oa = parseFloat(editForm.originalCallPerMinute) || 0;
+                                        const v = parseFloat(editForm.videoPerMinute) || 0;
+                                        const ov = parseFloat(editForm.originalVideoPerMinute) || 0;
+                                        const hasAny = (oc > c && c > 0) || (oa > a && a > 0) || (ov > v && v > 0);
+                                        if (!hasAny) {
+                                            return (
+                                                <p className="text-[10px] text-slate-500 mt-1 leading-tight">
+                                                    Optional original/MRP price shown crossed out when higher than the active charge.
+                                                </p>
+                                            );
+                                        }
+                                        return (
+                                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-2 px-2.5 py-1.5 rounded-lg bg-slate-950/70 border border-slate-800 text-[11px]">
+                                                <span className="text-slate-400 font-medium">Preview:</span>
+                                                {oc > c && c > 0 && (
+                                                    <span><span className="text-blue-400 mr-1">Chat</span><span className="line-through text-slate-500 mr-1">₹{oc}</span><span className="text-white font-bold">₹{c}/min</span></span>
+                                                )}
+                                                {oa > a && a > 0 && (
+                                                    <span><span className="text-emerald-400 mr-1">Call</span><span className="line-through text-slate-500 mr-1">₹{oa}</span><span className="text-white font-bold">₹{a}/min</span></span>
+                                                )}
+                                                {ov > v && v > 0 && (
+                                                    <span><span className="text-purple-400 mr-1">Video</span><span className="line-through text-slate-500 mr-1">₹{ov}</span><span className="text-white font-bold">₹{v}/min</span></span>
+                                                )}
+                                            </div>
+                                        );
+                                    })()}
                                 </div>
                             </div>
 

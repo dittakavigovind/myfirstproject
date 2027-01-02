@@ -47,6 +47,9 @@ const astrologerSchema = new mongoose.Schema({
         chatPerMinute: Number,
         callPerMinute: Number,
         videoPerMinute: Number,
+        originalChatPerMinute: { type: Number, default: 0 },
+        originalCallPerMinute: { type: Number, default: 0 },
+        originalVideoPerMinute: { type: Number, default: 0 },
     },
     rating: {
         type: Number,

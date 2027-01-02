@@ -86,6 +86,21 @@ const sessionSchema = new mongoose.Schema({
         uploadedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
         uploadedAt: { type: Date, default: Date.now }
     }],
+    selectedProfiles: [{
+        name: { type: String },
+        gender: { type: String, enum: ['male', 'female', 'other', ''], lowercase: true, default: '' },
+        date: { type: String }, // YYYY-MM-DD to avoid timezone day-shift
+        time: { type: String },
+        place: { type: String },
+        lat: { type: Number },
+        lng: { type: Number },
+        timezone: { type: Number, default: 5.5 },
+        isSelf: { type: Boolean, default: false }
+    }],
+    isMatchMaking: {
+        type: Boolean,
+        default: false
+    },
     disconnectHistory: [{
         role: { type: String, enum: ['user', 'astrologer'] },
         disconnectedAt: Date,

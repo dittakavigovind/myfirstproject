@@ -1,66 +1,77 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState, useEffect, useRef, useMemo } from "react";
+import { useState, useEffect, useMemo } from "react";
 import {
     ChevronLeft,
     Share2,
     Star,
-    Users,
     Clock,
     MessageCircle,
     Phone,
     Heart,
     Shield,
     X,
-    Award,
-    RefreshCw,
-    ChevronDown,
-    ChevronUp,
     MoreVertical,
     Ban,
     Flag,
     Unlock,
     AlertCircle,
-    CornerDownRight
+    CornerDownRight,
+    BadgeCheck
 } from "lucide-react";
-import { motion, useScroll, useTransform, AnimatePresence } from "framer-motion";
+import { motion, AnimatePresence } from "framer-motion";
 import api from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import { useSocket } from "@/context/SocketContext";
 import CosmicLoader from "@/components/CosmicLoader";
-import CosmicCard from "@/components/CosmicCard";
 import { useConsultation } from "@/hooks/useConsultation";
+import SelectProfileSheet from "@/components/SelectProfileSheet";
 import toast from "react-hot-toast";
 import { getImageUrl } from "@/lib/utils";
+
+const formatCompactCount = (num) => {
+    const n = Number(num) || 0;
+    if (n >= 1000000) return `${(n / 1000000).toFixed(1).replace(/\.0$/, "")}M`;
+    if (n >= 1000) return `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k`;
+    return `${n}`;
+};
+
+const getTruncatedBio = (text, maxLength = 140) => {
+    if (!text || text.length <= maxLength) return { preview: text, isTruncated: false };
+    const sliced = text.slice(0, maxLength);
+    const lastSpace = sliced.lastIndexOf(" ");
+    const cleanCut = lastSpace > maxLength * 0.6 ? sliced.slice(0, lastSpace) : sliced;
+    return { preview: cleanCut.replace(/[,;.\s]+$/, ""), isTruncated: true };
+};
 
 export default function AstrologerProfileClient() {
     const router = useRouter();
     const searchParams = useSearchParams();
     const astrologerId = searchParams.get("id");
-    const { user, loading: authLoading, setUser, checkUser } = useAuth();
+    const { user, setUser } = useAuth();
     const { socket } = useSocket();
-    const { startChat, startCall, loading: initiating, error: consultError } = useConsultation();
-    const { scrollY } = useScroll();
+    const { startChat, startCall, loading: initiating, error: consultError, profileSheetProps } = useConsultation();
 
     const [isScrolled, setIsScrolled] = useState(false);
     useEffect(() => {
-        const scrollContainer = document.getElementById('main-scroll-container');
+        const scrollContainer = document.getElementById("main-scroll-container");
         if (!scrollContainer) {
             const handleScroll = () => setIsScrolled(window.scrollY > 20);
-            window.addEventListener('scroll', handleScroll);
-            return () => window.removeEventListener('scroll', handleScroll);
+            window.addEventListener("scroll", handleScroll);
+            return () => window.removeEventListener("scroll", handleScroll);
         }
 
         const handleScroll = () => setIsScrolled(scrollContainer.scrollTop > 20);
-        scrollContainer.addEventListener('scroll', handleScroll);
-        return () => scrollContainer.removeEventListener('scroll', handleScroll);
+        scrollContainer.addEventListener("scroll", handleScroll);
+        return () => scrollContainer.removeEventListener("scroll", handleScroll);
     }, []);
 
     const [astrologer, setAstrologer] = useState(null);
     const [loading, setLoading] = useState(true);
     const [selectedImage, setSelectedImage] = useState(null);
     const [reviews, setReviews] = useState([]);
+    const [showAllReviews, setShowAllReviews] = useState(false);
     const [followLoading, setFollowLoading] = useState(false);
     const [isBioExpanded, setIsBioExpanded] = useState(false);
     const [isBlockedByMe, setIsBlockedByMe] = useState(false);
@@ -68,30 +79,18 @@ export default function AstrologerProfileClient() {
     const [showMoreMenu, setShowMoreMenu] = useState(false);
     const [showBlockModal, setShowBlockModal] = useState(false);
     const [showReportModal, setShowReportModal] = useState(false);
-    const [reportReason, setReportReason] = useState('');
+    const [reportReason, setReportReason] = useState("");
 
     const isFollowing = useMemo(() => {
         if (!user || !user.following || !astrologer?._id) return false;
-        return user.following.some(f => {
-            const fId = typeof f === 'object' ? f._id : f;
+        return user.following.some((f) => {
+            const fId = typeof f === "object" ? f._id : f;
             return fId === astrologer._id;
         });
     }, [user, astrologer?._id]);
 
-    const [refreshing, setRefreshing] = useState(false);
-
-    const handleManualRefresh = async () => {
-        setRefreshing(true);
-        await Promise.all([
-            fetchAstrologer(),
-            astrologer?._id ? fetchReviews(astrologer._id) : Promise.resolve(),
-            checkUser ? checkUser() : Promise.resolve()
-        ]);
-        setRefreshing(false);
-    };
-
     useEffect(() => {
-        if (user?.role === 'astrologer') {
+        if (user?.role === "astrologer") {
             router.replace("/");
             return;
         }
@@ -109,12 +108,12 @@ export default function AstrologerProfileClient() {
         if (socket) {
             const handleStatusChange = (data) => {
                 if (data.astrologerId === actualId) {
-                    setAstrologer((prev) => prev ? { ...prev, ...data } : null);
+                    setAstrologer((prev) => (prev ? { ...prev, ...data } : null));
                 }
             };
             const handleFollowerUpdate = (data) => {
                 if (data.astrologerId === actualId) {
-                    setAstrologer((prev) => prev ? { ...prev, followersCount: data.followersCount } : null);
+                    setAstrologer((prev) => (prev ? { ...prev, followersCount: data.followersCount } : null));
                 }
             };
 
@@ -130,41 +129,41 @@ export default function AstrologerProfileClient() {
 
     const handleBlockUser = async () => {
         try {
-            await api.post('/moderation/block', {
+            await api.post("/moderation/block", {
                 blockedId: astrologer._id,
-                blockedModel: 'Astrologer'
+                blockedModel: "Astrologer"
             });
             setIsBlockedByMe(true);
             setShowBlockModal(false);
         } catch (error) {
-            console.error('Failed to block:', error);
+            console.error("Failed to block:", error);
         }
     };
 
     const handleUnblockUser = async () => {
         try {
-            await api.post('/moderation/unblock', {
+            await api.post("/moderation/unblock", {
                 blockedId: astrologer._id
             });
             setIsBlockedByMe(false);
         } catch (error) {
-            console.error('Failed to unblock:', error);
+            console.error("Failed to unblock:", error);
         }
     };
 
     const handleReportUser = async () => {
         if (!reportReason.trim()) return;
         try {
-            await api.post('/moderation/report', {
+            await api.post("/moderation/report", {
                 reportedId: astrologer._id,
-                reportedModel: 'Astrologer',
+                reportedModel: "Astrologer",
                 reason: reportReason
             });
             setShowReportModal(false);
-            setReportReason('');
-            toast.success('Astrologer reported successfully.');
+            setReportReason("");
+            toast.success("Astrologer reported successfully.");
         } catch (error) {
-            console.error('Failed to report:', error);
+            console.error("Failed to report:", error);
         }
     };
 
@@ -196,7 +195,7 @@ export default function AstrologerProfileClient() {
     const handleFollowToggle = async () => {
         if (!user || user.isGuest) {
             toast.error("Please login to follow this astrologer.");
-            router.push('/auth');
+            router.push("/auth");
             return;
         }
         const actualId = astrologer?._id;
@@ -207,23 +206,25 @@ export default function AstrologerProfileClient() {
             const { data } = await api.post(`/users/follow/${actualId}`);
             if (data.success) {
                 if (setUser) {
-                    setUser(prev => {
+                    setUser((prev) => {
                         if (!prev) return prev;
                         const following = prev.following || [];
                         return {
                             ...prev,
                             following: data.isFollowing
                                 ? [...following, actualId]
-                                : following.filter(id => {
-                                    const fId = typeof id === 'object' ? id._id : id;
-                                    return fId !== actualId;
-                                })
+                                : following.filter((id) => {
+                                      const fId = typeof id === "object" ? id._id : id;
+                                      return fId !== actualId;
+                                  })
                         };
                     });
                 }
-                setAstrologer(prev => ({
+                setAstrologer((prev) => ({
                     ...prev,
-                    followersCount: data.isFollowing ? (prev.followersCount || 0) + 1 : Math.max(0, (prev.followersCount || 0) - 1)
+                    followersCount: data.isFollowing
+                        ? (prev.followersCount || 0) + 1
+                        : Math.max(0, (prev.followersCount || 0) - 1)
                 }));
             }
         } catch (e) {
@@ -239,43 +240,172 @@ export default function AstrologerProfileClient() {
         const baseUrl = process.env.NEXT_PUBLIC_APP_URL || window.location.origin;
         const shareUrl = `${baseUrl}/astrologer?id=${astrologer.slug || astrologer._id}`;
 
-        // WhatsApp Direct share with newline for better linkification
-        const whatsappUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(shareText + '\n' + shareUrl)}`;
+        const whatsappUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(shareText + "\n" + shareUrl)}`;
 
         if (navigator.share) {
-            navigator.share({
-                title: astrologer.displayName,
-                text: shareText,
-                url: shareUrl
-            }).catch(err => {
-                // Fallback to WhatsApp if share fails or cancelled
-                window.open(whatsappUrl, '_blank');
-            });
+            navigator
+                .share({
+                    title: astrologer.displayName,
+                    text: shareText,
+                    url: shareUrl
+                })
+                .catch(() => {
+                    window.open(whatsappUrl, "_blank");
+                });
         } else {
-            window.open(whatsappUrl, '_blank');
+            window.open(whatsappUrl, "_blank");
         }
     };
 
-    
-
-
     if (loading) return <CosmicLoader />;
-    if (!astrologer) return <div className="p-10 text-center text-slate-400 font-bold uppercase tracking-widest">Astrologer not found</div>;
+    if (!astrologer)
+        return (
+            <div className="p-10 text-center text-slate-400 font-bold uppercase tracking-widest">
+                Astrologer not found
+            </div>
+        );
 
-    const rating = parseFloat(astrologer.rating) || 4.9;
+    const rating = Math.min(5, Math.max(0, parseFloat(astrologer.rating) || 4.9));
+    const filledStars = Math.round(rating);
     const chatRate = astrologer.charges?.chatPerMinute || astrologer.chatRate || 25;
     const callRate = astrologer.charges?.callPerMinute || astrologer.callRate || 25;
-    const showChat = user?.globalFeatures?.chatEnabled !== false && astrologer?.features?.chatEnabled !== false;
-    const showCall = user?.globalFeatures?.voiceEnabled !== false && astrologer?.features?.voiceEnabled !== false;
+    const originalChatRate = parseFloat(astrologer.charges?.originalChatPerMinute) || 0;
+    const originalCallRate = parseFloat(astrologer.charges?.originalCallPerMinute) || 0;
+    const hasChatDiscount = originalChatRate > chatRate;
+    const hasCallDiscount = originalCallRate > callRate;
 
-    // Use actual gallery if available, otherwise fallback to profile image
-    const galleryImages = (astrologer.gallery && astrologer.gallery.length > 0)
-        ? astrologer.gallery
-        : [astrologer.image || astrologer.profileImage];
+    const showChat =
+        user?.globalFeatures?.chatEnabled !== false && astrologer?.features?.chatEnabled !== false;
+    const showCall =
+        user?.globalFeatures?.voiceEnabled !== false && astrologer?.features?.voiceEnabled !== false;
+
+    const isAnyOnline = Boolean(
+        astrologer.isChatOnline || astrologer.isVoiceOnline || astrologer.isVideoOnline
+    );
+    const overallStatus = astrologer.isBusy ? "Busy" : isAnyOnline ? "Available" : "Offline";
+    const chatStatus = astrologer.isBusy
+        ? "Busy"
+        : astrologer.isChatOnline
+        ? "Available"
+        : "Offline";
+    const callStatus = astrologer.isBusy
+        ? "Busy"
+        : astrologer.isVoiceOnline
+        ? "Available"
+        : "Offline";
+
+    const statusRingClass =
+        overallStatus === "Available"
+            ? "from-emerald-400 to-teal-500 shadow-emerald-500/25"
+            : overallStatus === "Busy"
+            ? "from-amber-400 to-orange-500 shadow-amber-500/25"
+            : "from-slate-500/70 to-slate-600/70 shadow-black/30";
+
+    const statusDotClass =
+        overallStatus === "Available"
+            ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.75)]"
+            : overallStatus === "Busy"
+            ? "bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.75)]"
+            : "bg-slate-500";
+
+    const skillsText = Array.isArray(astrologer.skills)
+        ? astrologer.skills.filter(Boolean).join(", ")
+        : astrologer.skills || "Vedic Astrology";
+
+    const languagesText = Array.isArray(astrologer.languages)
+        ? astrologer.languages.filter(Boolean).join(", ")
+        : astrologer.languages || "";
+
+    const experienceYears = Number(astrologer.experienceYears) || 0;
+    const totalFollowers = (astrologer.followersCount || 0) + (astrologer.fakeFollowers || 0);
+
+    const bioText =
+        astrologer.bio ||
+        `${astrologer.displayName || astrologer.name} is an experienced cosmic guide offering insights on career, marriage, relationships, and sacred remedies.`;
+    const { preview: bioPreview, isTruncated: canExpandBio } = getTruncatedBio(bioText, 140);
+
+    const galleryImages =
+        astrologer.gallery && astrologer.gallery.length > 0
+            ? astrologer.gallery
+            : [astrologer.image || astrologer.profileImage].filter(Boolean);
+
+    const visibleReviews = showAllReviews ? reviews : reviews.slice(0, 2);
+
+    const renderActionButton = (type) => {
+        const isChat = type === "chat";
+        const status = isChat ? chatStatus : callStatus;
+        const rate = isChat ? chatRate : callRate;
+        const originalRate = isChat ? originalChatRate : originalCallRate;
+        const hasDiscount = isChat ? hasChatDiscount : hasCallDiscount;
+        const Icon = isChat ? MessageCircle : Phone;
+        const label = isChat ? "Chat" : "Call";
+
+        let buttonStyle = "";
+        let dotStyle = "";
+        let subTextStyle = "";
+
+        if (status === "Available") {
+            buttonStyle = isChat
+                ? "bg-gradient-to-r from-blue-600 to-indigo-600 text-white border border-white/15 shadow-lg shadow-indigo-600/25"
+                : "bg-gradient-to-r from-emerald-500 to-teal-500 text-white border border-white/15 shadow-lg shadow-emerald-500/25";
+            dotStyle = "bg-emerald-300 animate-pulse";
+            subTextStyle = "text-white/90";
+        } else if (status === "Busy") {
+            buttonStyle =
+                "bg-amber-500/15 text-amber-100 border border-amber-400/35 shadow-md shadow-amber-950/30";
+            dotStyle = "bg-amber-400";
+            subTextStyle = "text-amber-200/90";
+        } else {
+            buttonStyle = "bg-white/10 text-slate-200 border border-white/15";
+            dotStyle = "bg-slate-500";
+            subTextStyle = "text-slate-400";
+        }
+
+        const isAvailable = status === "Available";
+
+        return (
+            <button
+                disabled={initiating || !isAvailable}
+                onClick={() => {
+                    if (!isAvailable) return;
+                    isChat
+                        ? startChat(astrologer._id, rate, astrologer.displayName || "")
+                        : startCall(astrologer._id, rate, astrologer.displayName || "");
+                }}
+                className={`flex-1 py-2.5 px-3 rounded-2xl flex flex-col items-center justify-center transition-all ${
+                    isAvailable
+                        ? "active:scale-95 disabled:opacity-50"
+                        : "opacity-60 cursor-not-allowed"
+                } ${buttonStyle}`}
+            >
+                <div className="flex items-center gap-1.5 leading-none">
+                    <Icon size={15} className="shrink-0" />
+                    <span className="text-sm font-bold tracking-tight">{label}</span>
+                </div>
+                <div className={`flex items-center justify-center gap-1.5 mt-1 text-[10px] leading-none ${subTextStyle}`}>
+                    <span className="inline-flex items-center gap-1 font-semibold whitespace-nowrap">
+                        {hasDiscount && (
+                            <span className="line-through opacity-60 font-normal">
+                                ₹{originalRate}
+                            </span>
+                        )}
+                        <span>₹{rate}/min</span>
+                    </span>
+                    <span className="opacity-40">•</span>
+                    <span className="inline-flex items-center gap-1 font-bold uppercase tracking-wider text-[9px]">
+                        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotStyle}`} />
+                        {status}
+                    </span>
+                </div>
+            </button>
+        );
+    };
 
     return (
-        <div className="min-h-screen pb-40 animate-in fade-in duration-700 text-white">
-
+        <div
+            className="min-h-screen animate-in fade-in duration-500 text-white"
+            style={{ paddingBottom: "calc(var(--safe-area-inset-bottom) + 6.5rem)" }}
+        >
             {/* Image Modal Popup */}
             <AnimatePresence>
                 {selectedImage && (
@@ -286,15 +416,18 @@ export default function AstrologerProfileClient() {
                         onClick={() => setSelectedImage(null)}
                         className="fixed inset-0 z-[200] bg-black/95 flex items-center justify-center p-6 backdrop-blur-xl"
                     >
-                        <button className="absolute top-10 right-6 w-12 h-12 rounded-full bg-white/10 flex items-center justify-center text-white active:scale-95 transition-all">
-                            <X size={28} />
+                        <button
+                            onClick={() => setSelectedImage(null)}
+                            className="absolute top-10 right-6 w-11 h-11 rounded-full bg-white/10 flex items-center justify-center text-white active:scale-95 transition-all"
+                        >
+                            <X size={24} />
                         </button>
                         <motion.img
                             initial={{ scale: 0.9, opacity: 0 }}
                             animate={{ scale: 1, opacity: 1 }}
                             exit={{ scale: 0.9, opacity: 0 }}
                             src={getImageUrl(selectedImage)}
-                            className="max-w-full max-h-[85vh] rounded-[2.5rem] object-contain shadow-2xl shadow-electric-violet/30"
+                            className="max-w-full max-h-[85vh] rounded-[2rem] object-contain shadow-2xl shadow-electric-violet/30"
                             onError={(e) => {
                                 e.target.onerror = null;
                                 e.target.src = getImageUrl(null, astrologer?.gender);
@@ -307,56 +440,70 @@ export default function AstrologerProfileClient() {
             {/* Error Banner for Consultation */}
             {consultError && (
                 <div
-                    className="fixed left-4 right-4 z-[100] bg-rose-500/25 backdrop-blur-xl border border-rose-500/40 text-rose-200 px-5 py-4 rounded-[2rem] flex items-center gap-4 shadow-xl animate-in slide-in-from-top duration-300"
-                    style={{ top: 'calc(var(--safe-area-inset-top) + 4.5rem)' }}
+                    className="fixed left-4 right-4 max-w-md mx-auto z-[100] bg-rose-500/25 backdrop-blur-xl border border-rose-500/40 text-rose-200 px-4 py-3 rounded-2xl flex items-center gap-3 shadow-xl animate-in slide-in-from-top duration-300"
+                    style={{ top: "calc(var(--safe-area-inset-top) + 4rem)" }}
                 >
-                    <MessageCircle size={20} className="text-rose-400" />
-                    <span className="text-sm font-black tracking-tight">{consultError}</span>
+                    <MessageCircle size={18} className="text-rose-400 shrink-0" />
+                    <span className="text-xs font-bold tracking-tight">{consultError}</span>
                 </div>
             )}
 
-            {/* Top Navigation - Seamless & Dynamic sticky */}
+            {/* Top Navigation - Clean Single-Line Sticky Header */}
             <header
-                className={`fixed top-0 left-0 right-0 z-[60] px-4 flex items-center justify-between transition-all duration-300 ${isScrolled ? 'bg-[#050716]/90 backdrop-blur-2xl header-scrolled border-b border-white/5' : 'bg-transparent'}`}
+                className={`fixed top-0 left-0 right-0 max-w-md mx-auto z-[60] px-4 flex items-center justify-between transition-all duration-300 ${
+                    isScrolled
+                        ? "bg-[#050716]/90 backdrop-blur-2xl border-b border-white/10"
+                        : "bg-transparent"
+                }`}
                 style={{
-                    paddingTop: 'calc(var(--safe-area-inset-top) + 0.75rem)',
-                    paddingBottom: '0.75rem'
+                    paddingTop: "calc(var(--safe-area-inset-top) + 0.75rem)",
+                    paddingBottom: "0.75rem"
                 }}
             >
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-3 min-w-0">
                     <button
                         onClick={() => router.back()}
-                        className="w-10 h-10 rounded-full flex items-center justify-center bg-white/[0.06] backdrop-blur-xl border border-white/10 active:scale-90 transition-all"
+                        className="w-9 h-9 rounded-full flex items-center justify-center bg-white/10 backdrop-blur-xl border border-white/10 active:scale-90 transition-all shrink-0"
+                        aria-label="Back"
                     >
-                        <ChevronLeft size={20} className="text-white" />
+                        <ChevronLeft size={19} className="text-white" />
                     </button>
-                    <span className="text-white font-black text-lg tracking-tight">Astrologer Profile</span>
+                    <span className="text-white font-bold text-base tracking-tight whitespace-nowrap">
+                        Profile
+                    </span>
                 </div>
-                <div className="flex items-center gap-2">
-                    <button
-                        onClick={handleManualRefresh}
-                        disabled={refreshing}
-                        className="w-10 h-10 rounded-full flex items-center justify-center bg-white/[0.06] border border-white/10 active:scale-95 transition-all text-white opacity-80"
-                    >
-                        <RefreshCw size={18} className={refreshing ? "animate-spin" : ""} />
-                    </button>
+
+                <div className="flex items-center gap-2 shrink-0">
                     <div className="relative">
-                        <button onClick={() => setShowMoreMenu(!showMoreMenu)} className="w-10 h-10 rounded-full flex items-center justify-center bg-white/[0.06] backdrop-blur-xl border border-white/10 active:scale-90 transition-all mr-2">
-                            <MoreVertical size={18} className="text-white" />
+                        <button
+                            onClick={() => setShowMoreMenu(!showMoreMenu)}
+                            className="w-9 h-9 rounded-full flex items-center justify-center bg-white/[0.06] hover:bg-white/10 backdrop-blur-xl border border-white/10 active:scale-90 transition-all"
+                            aria-label="More options"
+                        >
+                            <MoreVertical size={17} className="text-white" />
                         </button>
                         {showMoreMenu && (
                             <>
-                                <div className="fixed inset-0 z-[100]" onClick={() => setShowMoreMenu(false)} />
-                                <div className="absolute right-0 top-12 w-48 bg-[#0d122e]/95 backdrop-blur-2xl border border-white/10 rounded-2xl shadow-2xl z-[101] overflow-hidden">
-                                    <button 
-                                        onClick={() => { setShowMoreMenu(false); setShowReportModal(true); }}
-                                        className="w-full text-left px-4 py-3 text-sm text-slate-300 hover:bg-white/5 border-b border-white/5 flex items-center gap-2"
+                                <div
+                                    className="fixed inset-0 z-[100]"
+                                    onClick={() => setShowMoreMenu(false)}
+                                />
+                                <div className="absolute right-0 top-11 w-44 bg-[#0d122e]/95 backdrop-blur-2xl border border-white/10 rounded-2xl shadow-2xl z-[101] overflow-hidden">
+                                    <button
+                                        onClick={() => {
+                                            setShowMoreMenu(false);
+                                            setShowReportModal(true);
+                                        }}
+                                        className="w-full text-left px-4 py-3 text-xs font-medium text-slate-200 hover:bg-white/5 border-b border-white/5 flex items-center gap-2.5"
                                     >
                                         <Flag size={14} /> Report
                                     </button>
-                                    <button 
-                                        onClick={() => { setShowMoreMenu(false); setShowBlockModal(true); }}
-                                        className="w-full text-left px-4 py-3 text-sm text-rose-400 hover:bg-rose-500/10 font-medium flex items-center gap-2"
+                                    <button
+                                        onClick={() => {
+                                            setShowMoreMenu(false);
+                                            setShowBlockModal(true);
+                                        }}
+                                        className="w-full text-left px-4 py-3 text-xs text-rose-400 hover:bg-rose-500/10 font-semibold flex items-center gap-2.5"
                                     >
                                         <Ban size={14} /> Block
                                     </button>
@@ -364,278 +511,397 @@ export default function AstrologerProfileClient() {
                             </>
                         )}
                     </div>
+
                     <button
                         onClick={handleShare}
-                        className="h-10 px-4 rounded-full flex items-center gap-2 bg-solar-gold/15 text-solar-gold border border-solar-gold/25 font-black text-[11px] uppercase tracking-wider active:scale-95 transition-all shadow-[0_0_15px_rgba(251,191,36,0.15)]"
+                        className="h-9 px-3.5 rounded-full flex items-center gap-1.5 bg-solar-gold/15 text-solar-gold border border-solar-gold/30 font-semibold text-xs active:scale-95 transition-all"
                     >
-                        <Share2 size={16} />
-                        Share
+                        <Share2 size={14} />
+                        <span>Share</span>
                     </button>
                 </div>
             </header>
 
-            {/* Identity Section - Modern iOS Glass Hero */}
+            {/* Main Content */}
             <div
-                className="relative pb-6 px-5 border-b border-white/5"
-                style={{ paddingTop: 'calc(var(--safe-area-inset-top) + 4.75rem)' }}
+                className="space-y-4"
+                style={{ paddingTop: "calc(var(--safe-area-inset-top) + 4.25rem)" }}
             >
-                <div className="flex items-center gap-4 mb-5">
-                    <div className="relative group shrink-0">
-                        <div className="relative w-20 h-20 rounded-[24px] p-0.5 bg-gradient-to-br from-white/20 to-white/5 shadow-2xl">
-                            <div className="w-full h-full rounded-[22px] overflow-hidden border border-white/10 bg-[#0c102a] flex items-center justify-center">
-                                <img
-                                    src={getImageUrl(astrologer.image || astrologer.profileImage)}
-                                    alt={astrologer.displayName}
-                                    className="w-full h-full object-cover"
-                                    onError={(e) => {
-                                        e.target.onerror = null;
-                                        e.target.src = getImageUrl(null, astrologer?.gender);
-                                    }}
+                {/* Unified Hero Profile Card */}
+                <section className="rounded-[24px] bg-white/[0.04] backdrop-blur-2xl border border-white/10 shadow-[0_12px_36px_rgba(0,0,0,0.35)] overflow-hidden">
+                    <div className="p-4 flex items-start gap-3.5">
+                        {/* Avatar + Stars */}
+                        <div className="flex flex-col items-center shrink-0">
+                            <div className="relative shrink-0">
+                                <div
+                                    className={`w-20 h-20 rounded-full p-0.5 bg-gradient-to-br shadow-lg shrink-0 ${statusRingClass}`}
+                                    style={{ width: 80, height: 80 }}
+                                >
+                                    <div className="w-full h-full rounded-full overflow-hidden border border-[#050716] bg-[#0c102a]">
+                                        <img
+                                            src={getImageUrl(
+                                                astrologer.image || astrologer.profileImage
+                                            )}
+                                            alt={astrologer.displayName || astrologer.name}
+                                            className="w-full h-full object-cover object-top"
+                                            onError={(e) => {
+                                                e.target.onerror = null;
+                                                e.target.src = getImageUrl(
+                                                    null,
+                                                    astrologer?.gender
+                                                );
+                                            }}
+                                        />
+                                    </div>
+                                </div>
+                                <span
+                                    className={`absolute bottom-0 right-0 w-4 h-4 rounded-full border-2 border-[#050716] ${statusDotClass}`}
+                                    title={overallStatus}
                                 />
                             </div>
-                        </div>
-                        <div className={`absolute bottom-0 right-0 w-4 h-4 rounded-full border-2 border-[#050716] shadow-lg ${astrologer.isBusy ? 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.6)]' : (astrologer.isChatOnline || astrologer.isVoiceOnline || astrologer.isVideoOnline) ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.6)]' : 'bg-slate-500'}`} />
-                    </div>
 
-                    <div className="flex-1 min-w-0">
-                        <div className="flex items-center justify-between">
-                            <h1 className="text-xl font-black text-white leading-tight mb-1 truncate pr-2">{astrologer.displayName || astrologer.name}</h1>
-                        </div>
-                        <p className="text-[10px] font-black text-electric-violet tracking-widest uppercase mb-2.5 truncate">
-                            {Array.isArray(astrologer.skills) ? astrologer.skills.join(", ") : (astrologer.skills || "Vedic Astrologer")}
-                        </p>
-
-                        <div className="flex items-center gap-2">
-                            <div className="flex items-center gap-1.5 bg-white/[0.06] px-2.5 py-1 rounded-full border border-white/10 backdrop-blur-md">
-                                <Star size={11} className="text-solar-gold fill-solar-gold" />
-                                <span className="text-[11px] font-black text-white">{rating.toFixed(1)}</span>
+                            <div className="flex items-center gap-0.5 mt-2">
+                                {[1, 2, 3, 4, 5].map((star) => (
+                                    <Star
+                                        key={star}
+                                        size={10}
+                                        className={
+                                            star <= filledStars
+                                                ? "text-solar-gold fill-solar-gold"
+                                                : "text-slate-600"
+                                        }
+                                    />
+                                ))}
                             </div>
-                            <div className="flex items-center gap-1.5 bg-white/[0.06] px-2.5 py-1 rounded-full border border-white/10 backdrop-blur-md">
-                                <Users size={11} className="text-blue-400" />
-                                <span className="text-[11px] font-black text-white">{(astrologer.followersCount || 0) + (astrologer.fakeFollowers || 0)}</span>
-                            </div>
+                            <span className="text-[11px] font-bold text-white mt-0.5 leading-none">
+                                {rating.toFixed(1)}
+                            </span>
                         </div>
-                    </div>
-                </div>
 
-                <div className="flex items-stretch gap-3">
-                    <button
-                        onClick={handleFollowToggle}
-                        disabled={followLoading}
-                        className={`flex-1 py-3 rounded-2xl text-[11px] font-black uppercase tracking-widest active:scale-95 transition-all shadow-xl flex items-center justify-center gap-2 ${isFollowing ? 'bg-white/10 text-slate-300 border border-white/15' : 'bg-gradient-to-r from-solar-gold to-amber-500 text-black shadow-solar-gold/20 font-black'}`}
-                    >
-                        {followLoading ? '...' : isFollowing ? 'Following' : 'Follow'}
-                    </button>
-                    {(showChat || showCall) && (
-                        <div className="flex-1 px-3 py-2 rounded-2xl bg-white/[0.04] border border-white/10 flex flex-col justify-center gap-1 backdrop-blur-xl">
-                            {showChat && (
-                                <div className="flex items-center justify-between gap-2">
-                                    <span className="flex items-center gap-1.5 text-[10px] font-bold text-blue-300 uppercase tracking-wider">
-                                        <MessageCircle size={11} className="shrink-0" />
-                                        Chat
-                                    </span>
-                                    <span className="text-xs font-black text-white whitespace-nowrap">
-                                        ₹{chatRate}<span className="text-[9px] text-slate-400 font-bold">/min</span>
-                                    </span>
+                        {/* Details */}
+                        <div className="flex-1 min-w-0">
+                            <div className="flex items-start justify-between gap-2">
+                                <div className="flex items-center gap-1 min-w-0">
+                                    <h1 className="text-base font-bold text-white leading-snug truncate">
+                                        {astrologer.displayName || astrologer.name}
+                                    </h1>
+                                    <BadgeCheck
+                                        size={16}
+                                        className="text-emerald-400 shrink-0"
+                                    />
+                                </div>
+
+                                <button
+                                    onClick={handleFollowToggle}
+                                    disabled={followLoading}
+                                    className={`px-3 py-1 rounded-full text-[10px] font-bold tracking-wide active:scale-95 transition-all shrink-0 ${
+                                        isFollowing
+                                            ? "bg-white/10 text-slate-200 border border-white/15"
+                                            : "bg-solar-gold text-black shadow-md shadow-solar-gold/20"
+                                    }`}
+                                >
+                                    {followLoading ? "..." : isFollowing ? "Following" : "Follow"}
+                                </button>
+                            </div>
+
+                            {/* Skills (no truncation) */}
+                            <p className="text-xs font-medium text-violet-300 leading-snug mt-1">
+                                {skillsText}
+                            </p>
+
+                            {/* Languages */}
+                            {languagesText && (
+                                <p className="text-xs text-slate-400 leading-snug mt-0.5">
+                                    {languagesText}
+                                </p>
+                            )}
+
+                            {/* Experience */}
+                            {experienceYears > 0 && (
+                                <p className="text-xs text-slate-400 leading-snug mt-0.5">
+                                    Exp: {experienceYears} {experienceYears === 1 ? "Year" : "Years"}
+                                </p>
+                            )}
+
+                            {/* Inline Rates with Optional Strikethrough Discount */}
+                            {(showChat || showCall) && (
+                                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 mt-2">
+                                    {showChat && (
+                                        <span className="inline-flex items-center gap-1 text-xs whitespace-nowrap">
+                                            <MessageCircle
+                                                size={12}
+                                                className="text-blue-400 shrink-0"
+                                            />
+                                            {hasChatDiscount && (
+                                                <span className="line-through text-slate-500 font-normal">
+                                                    ₹{originalChatRate}
+                                                </span>
+                                            )}
+                                            <span className="font-bold text-white">
+                                                ₹{chatRate}
+                                                <span className="text-[10px] font-normal text-slate-400">
+                                                    /min
+                                                </span>
+                                            </span>
+                                        </span>
+                                    )}
+                                    {showChat && showCall && (
+                                        <span className="text-white/20 text-[10px]">•</span>
+                                    )}
+                                    {showCall && (
+                                        <span className="inline-flex items-center gap-1 text-xs whitespace-nowrap">
+                                            <Phone
+                                                size={12}
+                                                className="text-emerald-400 shrink-0"
+                                            />
+                                            {hasCallDiscount && (
+                                                <span className="line-through text-slate-500 font-normal">
+                                                    ₹{originalCallRate}
+                                                </span>
+                                            )}
+                                            <span className="font-bold text-white">
+                                                ₹{callRate}
+                                                <span className="text-[10px] font-normal text-slate-400">
+                                                    /min
+                                                </span>
+                                            </span>
+                                        </span>
+                                    )}
                                 </div>
                             )}
-                            {showChat && showCall && <div className="h-px bg-white/10" />}
-                            {showCall && (
-                                <div className="flex items-center justify-between gap-2">
-                                    <span className="flex items-center gap-1.5 text-[10px] font-bold text-emerald-300 uppercase tracking-wider">
-                                        <Phone size={11} className="shrink-0" />
-                                        Call
-                                    </span>
-                                    <span className="text-xs font-black text-white whitespace-nowrap">
-                                        ₹{callRate}<span className="text-[9px] text-slate-400 font-bold">/min</span>
-                                    </span>
-                                </div>
-                            )}
                         </div>
-                    )}
-                </div>
-
-                {/* Inline Action Buttons */}
-                <div className="flex gap-3 mt-3">
-                    {isBlockedByMe ? (
-                        <button
-                            onClick={handleUnblockUser}
-                            className="w-full py-3.5 rounded-2xl bg-white/10 flex items-center justify-center gap-2 active:scale-95 transition-all shadow-lg border border-white/15"
-                        >
-                            <Unlock size={14} className="text-slate-300" />
-                            <span className="text-xs font-black text-slate-300 uppercase tracking-widest">Unblock to Interact</span>
-                        </button>
-                    ) : isBlockedByThem ? (
-                        <button
-                            disabled
-                            className="w-full py-3.5 rounded-2xl bg-rose-500/10 flex items-center justify-center gap-2 shadow-lg border border-rose-500/20 opacity-80"
-                        >
-                            <Ban size={14} className="text-rose-400" />
-                            <span className="text-xs font-black text-rose-400 uppercase tracking-widest">Unavailable</span>
-                        </button>
-                    ) : (
-                        <>
-                            {showChat && (
-                                <button
-                                    disabled={initiating}
-                                    onClick={() => startChat(astrologer._id, chatRate)}
-                                    className="flex-1 py-2.5 px-2 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 flex flex-col items-center justify-center active:scale-95 transition-all disabled:opacity-50 shadow-lg shadow-indigo-600/25 border border-white/15"
-                                >
-                                    <div className="flex items-center gap-1.5 whitespace-nowrap">
-                                        <MessageCircle size={14} className="text-white shrink-0" />
-                                        <span className="text-xs font-black text-white leading-none">Chat • ₹{chatRate}/min</span>
-                                    </div>
-                                    <span className="text-[8px] font-bold text-white/80 uppercase tracking-widest mt-1">
-                                        {astrologer.isBusy ? 'Busy' : astrologer.isChatOnline ? 'Available' : 'Offline'}
-                                    </span>
-                                </button>
-                            )}
-                            {showCall && (
-                                <button
-                                    disabled={initiating}
-                                    onClick={() => startCall(astrologer._id, callRate)}
-                                    className="flex-1 py-2.5 px-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 flex flex-col items-center justify-center active:scale-95 transition-all disabled:opacity-50 shadow-lg shadow-emerald-500/25 border border-white/15"
-                                >
-                                    <div className="flex items-center gap-1.5 whitespace-nowrap">
-                                        <Phone size={14} className="text-white shrink-0" />
-                                        <span className="text-xs font-black text-white leading-none">Call • ₹{callRate}/min</span>
-                                    </div>
-                                    <span className="text-[8px] font-bold text-white/80 uppercase tracking-widest mt-1">
-                                        {astrologer.isBusy ? 'Busy' : astrologer.isVoiceOnline ? 'Available' : 'Offline'}
-                                    </span>
-                                </button>
-                            )}
-                        </>
-                    )}
-                </div>
-            </div>
-
-            {/* Stats Summary - Minimal Inline */}
-            <div className="flex flex-wrap items-center justify-center gap-2 px-5 mt-4 relative z-10 mb-6">
-                <div className="flex items-center gap-1">
-                    <Shield size={12} className="text-electric-violet shrink-0" />
-                    <span className="text-[9px] font-black text-white uppercase tracking-widest">10k+ Consults</span>
-                </div>
-                <span className="text-white/20 text-[10px]">|</span>
-                <div className="flex items-center gap-1">
-                    <Clock size={12} className="text-solar-gold shrink-0" />
-                    <span className="text-[9px] font-black text-white uppercase tracking-widest">100k+ Mins Guided</span>
-                </div>
-                <span className="text-white/20 text-[10px]">|</span>
-                <div className="flex items-center gap-1">
-                    <Heart size={12} className="text-rose-500 fill-rose-500 shrink-0" />
-                    <span className="text-[9px] font-black text-white uppercase tracking-widest">{(astrologer.followersCount || 0) + (astrologer.fakeFollowers || 0)} Followers</span>
-                </div>
-            </div>
-
-            {/* Content Container */}
-            <div className="px-5">
-
-                {/* Bio / Description */}
-                <div className="mb-6 rounded-[24px] bg-white/[0.04] backdrop-blur-2xl border border-white/10 p-5 shadow-[0_8px_30px_rgba(0,0,0,0.3)]">
-                    <h3 className="text-[11px] font-black text-slate-400 uppercase tracking-[0.2em] mb-2.5 flex items-center gap-2">
-                        <Award size={14} className="text-solar-gold" />
-                        Cosmic Bio
-                    </h3>
-                    <div className="relative">
-                        <p className={`text-xs sm:text-sm text-slate-300 leading-relaxed opacity-95 transition-all duration-300 ${!isBioExpanded ? 'line-clamp-3' : ''}`}>
-                            {astrologer.bio || `${astrologer.displayName} is a famous cosmic guide with deep expertise in planetary movements and sacred remedies.`}
-                        </p>
-                        <button
-                            onClick={() => setIsBioExpanded(!isBioExpanded)}
-                            className="flex items-center gap-1 text-[10px] font-black text-electric-violet uppercase tracking-wider mt-2.5 active:scale-95 transition-all"
-                        >
-                            {isBioExpanded ? 'Read Less' : 'Read More'}
-                            {isBioExpanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-                        </button>
                     </div>
-                </div>
 
-                {/* Gallery - Horizontal List if exists */}
+                    {/* 3-Column Stats Footer */}
+                    <div className="grid grid-cols-3 divide-x divide-white/10 border-t border-white/10 py-2.5 bg-white/[0.02]">
+                        <div className="flex flex-col items-center justify-center px-1">
+                            <div className="flex items-center gap-1">
+                                <Shield size={12} className="text-electric-violet shrink-0" />
+                                <span className="text-[13px] font-bold text-white leading-none">
+                                    10k+
+                                </span>
+                            </div>
+                            <span className="text-[9.5px] text-slate-400 mt-1 leading-none">
+                                Consults
+                            </span>
+                        </div>
+
+                        <div className="flex flex-col items-center justify-center px-1">
+                            <div className="flex items-center gap-1">
+                                <Clock size={12} className="text-solar-gold shrink-0" />
+                                <span className="text-[13px] font-bold text-white leading-none">
+                                    100k+
+                                </span>
+                            </div>
+                            <span className="text-[9.5px] text-slate-400 mt-1 leading-none">
+                                Mins
+                            </span>
+                        </div>
+
+                        <div className="flex flex-col items-center justify-center px-1">
+                            <div className="flex items-center gap-1">
+                                <Heart size={12} className="text-rose-400 shrink-0" />
+                                <span className="text-[13px] font-bold text-white leading-none">
+                                    {formatCompactCount(totalFollowers)}
+                                </span>
+                            </div>
+                            <span className="text-[9.5px] text-slate-400 mt-1 leading-none">
+                                Followers
+                            </span>
+                        </div>
+                    </div>
+                </section>
+
+                {/* Compact Bio Card with Inline show more / show less */}
+                <section className="rounded-[20px] bg-white/[0.04] backdrop-blur-2xl border border-white/10 px-4 py-3.5 shadow-[0_6px_24px_rgba(0,0,0,0.22)]">
+                    <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                        {isBioExpanded || !canExpandBio ? bioText : `${bioPreview}...`}{" "}
+                        {canExpandBio && (
+                            <button
+                                onClick={() => setIsBioExpanded(!isBioExpanded)}
+                                className="text-electric-violet font-semibold hover:text-violet-300 transition-colors inline"
+                            >
+                                {isBioExpanded ? "show less" : "show more"}
+                            </button>
+                        )}
+                    </p>
+                </section>
+
+                {/* Compact Square Gallery Strip */}
                 {galleryImages.length > 0 && (
-                    <div className="mb-6">
-                        <h3 className="text-[11px] font-black text-slate-400 uppercase tracking-[0.2em] mb-3 flex items-center gap-2 pl-1">
-                            <Users size={14} className="text-blue-400" />
-                            Sacred Gallery
-                        </h3>
-                        <div className="flex gap-3.5 overflow-x-auto pb-4 hide-scrollbar snap-x no-scrollbar -mx-5 px-5">
+                    <section>
+                        <div className="flex gap-2.5 overflow-x-auto pb-1 snap-x no-scrollbar -mx-4 px-4">
                             {galleryImages.map((img, i) => (
-                                <div
+                                <button
                                     key={i}
+                                    type="button"
                                     onClick={() => setSelectedImage(img)}
-                                    className="flex-shrink-0 w-48 aspect-[4/3] rounded-[24px] bg-white/[0.04] backdrop-blur-2xl border border-white/10 overflow-hidden snap-start relative group active:scale-95 transition-all shadow-xl shadow-black/30"
+                                    className="w-24 h-24 shrink-0 rounded-2xl bg-white/[0.04] border border-white/10 overflow-hidden snap-start active:scale-95 transition-transform shadow-lg shadow-black/25"
+                                    style={{ width: 92, height: 92 }}
+                                    aria-label={`Gallery photo ${i + 1}`}
                                 >
                                     <img
                                         src={getImageUrl(img)}
-                                        className="w-full h-full object-cover transition-transform group-hover:scale-105 duration-500"
+                                        alt={`${astrologer.displayName || "Astrologer"} gallery ${i + 1}`}
+                                        className="w-full h-full object-cover"
                                         onError={(e) => {
                                             e.target.onerror = null;
                                             e.target.src = getImageUrl(null, astrologer?.gender);
                                         }}
                                     />
-                                    <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent flex items-end p-3.5">
-                                        <span className="text-[10px] font-bold text-white/70 group-hover:text-white transition-colors">Visual Insight {i + 1}</span>
-                                    </div>
-                                </div>
+                                </button>
                             ))}
                         </div>
-                    </div>
+                    </section>
                 )}
 
+                {/* User Reviews Section */}
+                <section className="pt-1">
+                    <div className="flex items-center justify-between mb-2.5 px-0.5">
+                        <h2 className="text-[15px] font-bold text-white tracking-tight">
+                            User Reviews
+                        </h2>
+                        {reviews.length > 2 ? (
+                            <button
+                                onClick={() => setShowAllReviews(!showAllReviews)}
+                                className="text-xs font-semibold text-electric-violet hover:text-violet-300 transition-colors"
+                            >
+                                {showAllReviews ? "Show Less" : `View All (${reviews.length})`}
+                            </button>
+                        ) : (
+                            reviews.length > 0 && (
+                                <span className="text-[11px] text-slate-400 font-medium">
+                                    {reviews.length} Verified
+                                </span>
+                            )
+                        )}
+                    </div>
 
-                {/* Reviews Section */}
-                <div className="flex items-center justify-between mb-3 px-1">
-                    <h2 className="text-xs font-black text-white uppercase tracking-wider">Seeker Reviews</h2>
-                    {reviews.length > 0 && <span className="text-[10px] text-slate-400 font-bold">{reviews.length} Verified</span>}
-                </div>
+                    <div className="space-y-2.5">
+                        {reviews.length === 0 ? (
+                            <div className="rounded-[20px] px-4 py-5 bg-white/[0.03] border border-white/[0.07] text-center">
+                                <p className="text-xs text-slate-400">No reviews yet.</p>
+                            </div>
+                        ) : (
+                            visibleReviews.map((rev) => {
+                                const revRating = Math.min(5, Math.max(0, Number(rev.rating) || 5));
+                                return (
+                                    <div
+                                        key={rev._id}
+                                        className="rounded-[20px] p-3.5 bg-white/[0.04] backdrop-blur-2xl border border-white/10 shadow-[0_4px_18px_rgba(0,0,0,0.2)]"
+                                    >
+                                        <div className="flex items-center gap-2.5 mb-2">
+                                            {rev.reviewerGender === "Male" ? (
+                                                <img
+                                                    src="https://cdn-icons-png.flaticon.com/512/4140/4140048.png"
+                                                    alt={rev.reviewerName}
+                                                    className="w-8 h-8 rounded-full object-cover border border-white/10 shrink-0"
+                                                />
+                                            ) : rev.reviewerGender === "Female" ? (
+                                                <img
+                                                    src="https://cdn-icons-png.flaticon.com/512/4140/4140047.png"
+                                                    alt={rev.reviewerName}
+                                                    className="w-8 h-8 rounded-full object-cover border border-white/10 shrink-0"
+                                                />
+                                            ) : rev.profileImage ? (
+                                                <img
+                                                    src={getImageUrl(rev.profileImage)}
+                                                    alt={rev.reviewerName}
+                                                    className="w-8 h-8 rounded-full object-cover border border-white/10 shrink-0"
+                                                />
+                                            ) : (
+                                                <div className="w-8 h-8 rounded-full bg-gradient-to-br from-fuchsia-500/80 to-violet-600/80 flex items-center justify-center text-white text-xs font-bold shrink-0 border border-white/15">
+                                                    {(rev.reviewerName || "U").charAt(0).toUpperCase()}
+                                                </div>
+                                            )}
 
-                <div className="space-y-2.5 pb-6">
-                    {reviews.length === 0 ? (
-                        <p className="text-xs text-slate-500 italic px-2">No reviews yet.</p>
-                    ) : (
-                        reviews.map((rev) => (
-                            <div key={rev._id} className="rounded-[22px] p-4 bg-white/[0.04] backdrop-blur-2xl border border-white/10 shadow-[0_4px_20px_rgba(0,0,0,0.25)]">
-                                <div className="flex justify-between items-center mb-2">
-                                    <div className="flex items-center gap-2.5">
-                                        {rev.reviewerGender === 'Male' ? (
-                                            <img src="https://cdn-icons-png.flaticon.com/512/4140/4140048.png" alt="Male Avatar" className="w-8 h-8 rounded-full object-cover border border-white/10 shrink-0" />
-                                        ) : rev.reviewerGender === 'Female' ? (
-                                            <img src="https://cdn-icons-png.flaticon.com/512/4140/4140047.png" alt="Female Avatar" className="w-8 h-8 rounded-full object-cover border border-white/10 shrink-0" />
-                                        ) : rev.profileImage ? (
-                                            <img src={getImageUrl(rev.profileImage)} alt={rev.reviewerName} className="w-8 h-8 rounded-full object-cover border border-white/10 shrink-0" />
-                                        ) : (
-                                            <div className="w-8 h-8 rounded-full bg-electric-violet/15 flex items-center justify-center text-electric-violet text-xs font-black shrink-0 border border-electric-violet/20">
-                                                {rev.reviewerName.charAt(0).toUpperCase()}
+                                            <div className="min-w-0">
+                                                <p className="text-[12.5px] font-semibold text-white truncate leading-tight">
+                                                    {rev.reviewerName}
+                                                </p>
+                                                <div className="flex items-center gap-0.5 mt-0.5">
+                                                    {[1, 2, 3, 4, 5].map((star) => (
+                                                        <Star
+                                                            key={star}
+                                                            size={10}
+                                                            className={
+                                                                star <= revRating
+                                                                    ? "text-solar-gold fill-solar-gold"
+                                                                    : "text-slate-600"
+                                                            }
+                                                        />
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <p className="text-[12.5px] text-slate-300 leading-relaxed">
+                                            {rev.comment}
+                                        </p>
+
+                                        {rev.reply && rev.reply.comment && (
+                                            <div className="mt-2.5 bg-white/[0.03] border border-white/[0.06] border-l-2 border-l-electric-violet rounded-r-xl px-3 py-2">
+                                                <div className="flex items-center justify-between mb-0.5">
+                                                    <span className="text-[10.5px] font-semibold text-electric-violet flex items-center gap-1">
+                                                        <CornerDownRight size={11} />
+                                                        {astrologer.displayName || astrologer.name}
+                                                    </span>
+                                                    {rev.reply.isEdited && (
+                                                        <span className="text-[9px] text-slate-500 italic">
+                                                            (Edited)
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                <p className="text-[11.5px] text-slate-300 leading-relaxed">
+                                                    {rev.reply.comment}
+                                                </p>
                                             </div>
                                         )}
-                                        <span className="text-xs font-black text-white">{rev.reviewerName}</span>
                                     </div>
-                                    <div className="flex items-center gap-0.5 bg-solar-gold/10 px-2 py-0.5 rounded-full border border-solar-gold/20">
-                                        <Star size={9} className="text-solar-gold fill-solar-gold" />
-                                        <span className="text-[10px] font-bold text-solar-gold ml-0.5">{rev.rating || 5}</span>
-                                    </div>
-                                </div>
-                                <p className="text-xs text-slate-300 leading-relaxed font-normal">{rev.comment}</p>
-
-                                {rev.reply && rev.reply.comment && (
-                                    <div className="mt-2.5 pt-2 border-t border-white/5 pl-2.5 border-l-2 border-l-electric-violet/50 bg-white/[0.02] rounded-r-xl p-2.5">
-                                        <div className="flex items-center justify-between mb-1">
-                                            <span className="text-[10px] font-bold text-electric-violet flex items-center gap-1">
-                                                <CornerDownRight size={10} /> Astrologer&apos;s Response
-                                            </span>
-                                            {rev.reply.isEdited && (
-                                                <span className="text-[8px] text-slate-500 italic">(Edited)</span>
-                                            )}
-                                        </div>
-                                        <p className="text-[11px] text-slate-300 leading-relaxed font-normal">{rev.reply.comment}</p>
-                                    </div>
-                                )}
-                            </div>
-                        ))
-                    )}
-                </div>
+                                );
+                            })
+                        )}
+                    </div>
+                </section>
             </div>
 
+            {/* Sticky Bottom Consultation Bar */}
+            {(showChat || showCall || isBlockedByMe || isBlockedByThem) && (
+                <div
+                    className="fixed bottom-0 left-0 right-0 max-w-md mx-auto z-[60] px-4 pt-3 bg-[#050716]/95 backdrop-blur-2xl border-t border-white/10 shadow-[0_-10px_30px_rgba(0,0,0,0.45)]"
+                    style={{
+                        backgroundColor: "rgba(5, 7, 22, 0.95)",
+                        paddingBottom: "calc(var(--safe-area-inset-bottom) + 0.75rem)"
+                    }}
+                >
+                    {isBlockedByMe ? (
+                        <button
+                            onClick={handleUnblockUser}
+                            className="w-full py-3.5 rounded-2xl bg-white/10 flex items-center justify-center gap-2 active:scale-95 transition-all border border-white/15"
+                        >
+                            <Unlock size={15} className="text-slate-200" />
+                            <span className="text-xs font-bold text-slate-200 uppercase tracking-wider">
+                                Unblock to Interact
+                            </span>
+                        </button>
+                    ) : isBlockedByThem ? (
+                        <button
+                            disabled
+                            className="w-full py-3.5 rounded-2xl bg-rose-500/10 flex items-center justify-center gap-2 border border-rose-500/20 opacity-80"
+                        >
+                            <Ban size={15} className="text-rose-400" />
+                            <span className="text-xs font-bold text-rose-400 uppercase tracking-wider">
+                                Unavailable
+                            </span>
+                        </button>
+                    ) : (
+                        <div className="flex gap-3">
+                            {showChat && renderActionButton("chat")}
+                            {showCall && renderActionButton("call")}
+                        </div>
+                    )}
+                </div>
+            )}
 
             {/* Tailwind utility for hidden scrollbar */}
             <style jsx global>{`
@@ -647,7 +913,7 @@ export default function AstrologerProfileClient() {
                     scrollbar-width: none;
                 }
             `}</style>
-        
+
             {/* Report Modal */}
             <AnimatePresence>
                 {showReportModal && (
@@ -663,21 +929,26 @@ export default function AstrologerProfileClient() {
                             exit={{ scale: 0.9, y: 20, opacity: 0 }}
                             className="bg-cosmic-indigo border border-white/10 rounded-[2rem] p-6 w-full max-w-sm shadow-2xl relative"
                         >
-                            <button onClick={() => setShowReportModal(false)} className="absolute top-4 right-4 text-slate-400 hover:text-white transition">
+                            <button
+                                onClick={() => setShowReportModal(false)}
+                                className="absolute top-4 right-4 text-slate-400 hover:text-white transition"
+                            >
                                 <X size={20} />
                             </button>
                             <div className="w-12 h-12 bg-rose-500/20 rounded-full flex items-center justify-center mb-4 border border-rose-500/30">
                                 <Flag size={20} className="text-rose-400" />
                             </div>
                             <h3 className="text-xl font-bold text-white mb-2">Report Astrologer</h3>
-                            <p className="text-sm text-slate-400 mb-4">Please describe the issue with this astrologer.</p>
+                            <p className="text-sm text-slate-400 mb-4">
+                                Please describe the issue with this astrologer.
+                            </p>
                             <textarea
                                 value={reportReason}
                                 onChange={(e) => setReportReason(e.target.value)}
                                 placeholder="Why are you reporting them?"
                                 className="w-full bg-black/30 border border-white/10 rounded-xl p-3 text-white text-sm mb-4 focus:outline-none focus:border-rose-500/50 resize-none h-24"
                             />
-                            <button 
+                            <button
                                 onClick={handleReportUser}
                                 disabled={!reportReason.trim()}
                                 className="w-full py-3.5 bg-rose-600 hover:bg-rose-500 text-white font-bold rounded-xl active:scale-95 transition flex items-center justify-center gap-2 shadow-lg disabled:opacity-50"
@@ -709,16 +980,17 @@ export default function AstrologerProfileClient() {
                             </div>
                             <h3 className="text-xl font-bold text-white mb-2">Block Astrologer?</h3>
                             <p className="text-sm text-slate-400 mb-6">
-                                Are you sure you want to block this astrologer? You will not be able to interact with them anymore.
+                                Are you sure you want to block this astrologer? You will not be able
+                                to interact with them anymore.
                             </p>
                             <div className="space-y-3">
-                                <button 
+                                <button
                                     onClick={handleBlockUser}
                                     className="w-full py-3.5 bg-rose-600 hover:bg-rose-500 text-white font-bold rounded-xl active:scale-95 transition"
                                 >
                                     Yes, Block
                                 </button>
-                                <button 
+                                <button
                                     onClick={() => setShowBlockModal(false)}
                                     className="w-full py-3.5 bg-white/5 border border-white/10 text-slate-300 font-bold rounded-xl active:scale-95 transition hover:bg-white/10"
                                 >
@@ -730,6 +1002,7 @@ export default function AstrologerProfileClient() {
                 )}
             </AnimatePresence>
 
+            <SelectProfileSheet {...profileSheetProps} />
         </div>
     );
 }

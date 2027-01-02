@@ -4,6 +4,7 @@ import { useState, useEffect, useMemo, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import CosmicCard from "@/components/CosmicCard";
 import FilterModal from "@/components/FilterModal";
+import SelectProfileSheet from "@/components/SelectProfileSheet";
 import { Search, Filter, Award, MessageCircle, Phone, X, Star, Check } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { useConsultation } from "@/hooks/useConsultation";
@@ -25,7 +26,7 @@ export default function Explore() {
     const userRole = user?.role || null;
     const isGuest = Boolean(user?.isGuest);
     const { socket } = useSocket();
-    const { startChat, startCall, loading: initiating, error: consultError } = useConsultation();
+    const { startChat, startCall, loading: initiating, error: consultError, profileSheetProps } = useConsultation();
     const [astrologers, setAstrologers] = useState(() => getCachedAstrologers() || []);
     const [loading, setLoading] = useState(() => getCachedAstrologers() === null);
     const [searchQuery, setSearchQuery] = useState("");
@@ -427,10 +428,20 @@ export default function Explore() {
                                     <p className="text-[10px] text-violet-300/80 font-medium mt-0.5">Exp: {astro.experienceYears || astro.experience || "5"} Years</p>
                                     
                                     <div className="mt-1.5 flex items-baseline gap-1.5">
-                                        <span className="text-slate-500 line-through text-[10px]">₹{Math.floor((astro.charges?.chatPerMinute || astro.chatRate || 25) * 1.5)}</span>
-                                        <span className="px-2 py-0.5 rounded-md bg-amber-400/15 border border-amber-400/30 text-amber-300 font-extrabold text-[11px] tracking-tight">
-                                            ₹{astro.charges?.chatPerMinute || astro.chatRate || 25}/min
-                                        </span>
+                                        {(() => {
+                                            const activeRate = astro.charges?.chatPerMinute || astro.chatRate || 25;
+                                            const originalRate = parseFloat(astro.charges?.originalChatPerMinute) || 0;
+                                            return (
+                                                <>
+                                                    {originalRate > activeRate && (
+                                                        <span className="text-slate-500 line-through text-[10px]">₹{originalRate}</span>
+                                                    )}
+                                                    <span className="px-2 py-0.5 rounded-md bg-amber-400/15 border border-amber-400/30 text-amber-300 font-extrabold text-[11px] tracking-tight">
+                                                        ₹{activeRate}/min
+                                                    </span>
+                                                </>
+                                            );
+                                        })()}
                                     </div>
                                 </div>
 
@@ -441,7 +452,7 @@ export default function Explore() {
                                             disabled={initiating || !astro.isChatOnline || astro.isBusy}
                                             onClick={(e) => {
                                                 e.stopPropagation();
-                                                startChat(astro._id, astro.charges?.chatPerMinute || astro.chatRate || 25);
+                                                startChat(astro._id, astro.charges?.chatPerMinute || astro.chatRate || 25, astro.displayName || "");
                                             }}
                                             className={`w-[74px] py-2 rounded-2xl border flex flex-col items-center justify-center transition-all shadow-sm ${
                                                 (astro.isChatOnline && !astro.isBusy) 
@@ -460,7 +471,7 @@ export default function Explore() {
                                             disabled={initiating || !astro.isVoiceOnline || astro.isBusy}
                                             onClick={(e) => {
                                                 e.stopPropagation();
-                                                startCall(astro._id, astro.charges?.callPerMinute || astro.callRate || 25);
+                                                startCall(astro._id, astro.charges?.callPerMinute || astro.callRate || 25, astro.displayName || "");
                                             }}
                                             className={`w-[74px] py-2 rounded-2xl border flex flex-col items-center justify-center transition-all shadow-sm ${
                                                 (astro.isVoiceOnline && !astro.isBusy) 
@@ -495,6 +506,8 @@ export default function Explore() {
             availableSkills={availableSkills}
             availableLanguages={availableLanguages}
         />
+
+        <SelectProfileSheet {...profileSheetProps} />
         </>
     );
 }

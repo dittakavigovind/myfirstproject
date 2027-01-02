@@ -322,7 +322,7 @@ const formatConsultationDivider = (date = new Date()) => {
 // @route POST /api/chat/start-paid
 exports.startPaidChat = async (req, res) => {
     try {
-        const { astrologerId, sessionType = 'chat', previousRoomId } = req.body;
+        const { astrologerId, sessionType = 'chat', previousRoomId, selectedProfiles, isMatchMaking } = req.body;
         const userId = req.user.id;
 
         const astrologer = await Astrologer.findById(astrologerId);
@@ -385,6 +385,47 @@ exports.startPaidChat = async (req, res) => {
             return res.status(400).json({ success: false, message: `Insufficient balance. Minimum 3 minutes required (₹${pricePerMinute * 3}).` });
         }
 
+        // Sanitize optional selectedProfiles & isMatchMaking for consultation context
+        let sanitizedProfiles = [];
+        const usedSavedChartIds = [];
+        if (Array.isArray(selectedProfiles) && selectedProfiles.length > 0) {
+            sanitizedProfiles = selectedProfiles.slice(0, 2).map((p) => {
+                let dateStr = '';
+                if (p?.date) {
+                    if (typeof p.date === 'string' && /^\d{4}-\d{2}-\d{2}/.test(p.date)) {
+                        dateStr = p.date.slice(0, 10);
+                    } else {
+                        const d = new Date(p.date);
+                        if (!isNaN(d.getTime())) {
+                            dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                        }
+                    }
+                }
+                const g = typeof p?.gender === 'string' ? p.gender.trim().toLowerCase() : '';
+                if (!p?.isSelf && p?.profileId) {
+                    usedSavedChartIds.push(String(p.profileId));
+                }
+                return {
+                    name: typeof p?.name === 'string' ? p.name.trim() : '',
+                    gender: ['male', 'female', 'other'].includes(g) ? g : '',
+                    date: dateStr,
+                    time: typeof p?.time === 'string' ? p.time.trim() : '',
+                    place: typeof p?.place === 'string' ? p.place.trim() : '',
+                    lat: p?.lat !== undefined && p?.lat !== null && p?.lat !== '' ? Number(p.lat) : undefined,
+                    lng: p?.lng !== undefined && p?.lng !== null && p?.lng !== '' ? Number(p.lng) : undefined,
+                    timezone: p?.timezone !== undefined && p?.timezone !== null && p?.timezone !== '' ? Number(p.timezone) : 5.5,
+                    isSelf: Boolean(p?.isSelf)
+                };
+            }).filter(p => p.name || (p.date && p.time));
+        }
+
+        const genders = sanitizedProfiles.map(p => p.gender);
+        const canMatchMake =
+            sanitizedProfiles.length === 2 &&
+            ((genders[0] === 'male' && genders[1] === 'female') ||
+             (genders[0] === 'female' && genders[1] === 'male'));
+        const finalIsMatchMaking = Boolean(isMatchMaking && canMatchMake);
+
         // Create a unique Room ID
         const roomId = crypto.randomBytes(16).toString('hex');
 
@@ -395,8 +436,29 @@ exports.startPaidChat = async (req, res) => {
             pricePerMinute,
             sessionType: sessionType,
             status: 'initiated',
-            startTime: null
+            startTime: null,
+            selectedProfiles: sanitizedProfiles,
+            isMatchMaking: finalIsMatchMaking
         });
+
+        // Lock saved profile(s) used in this session so they can no longer be edited
+        if (usedSavedChartIds.length > 0) {
+            try {
+                const mongoose = require('mongoose');
+                const validObjectIds = usedSavedChartIds
+                    .filter(id => mongoose.Types.ObjectId.isValid(id))
+                    .map(id => new mongoose.Types.ObjectId(id));
+                if (validObjectIds.length > 0) {
+                    await User.updateOne(
+                        { _id: userId },
+                        { $set: { 'savedCharts.$[elem].hasSession': true } },
+                        { arrayFilters: [{ 'elem._id': { $in: validObjectIds } }] }
+                    );
+                }
+            } catch (lockErr) {
+                console.error('[StartPaidChat] Failed to lock saved profile(s):', lockErr);
+            }
+        }
 
         // Emit Socket Event for Real-Time Foreground Alert
         const io = req.app.get('io');
@@ -425,6 +487,7 @@ exports.startPaidChat = async (req, res) => {
                         astrologerId: astrologerId.toString(),
                         userId: userId.toString(),
                         status: 'initiated',
+                        isMatchMaking: finalIsMatchMaking,
                         createdAt: FieldValue.serverTimestamp(),
                         updatedAt: FieldValue.serverTimestamp()
                     });

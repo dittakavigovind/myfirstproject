@@ -876,6 +876,8 @@ export default function CallRoomClient({ globalRoomId, onMinimize, onCallEnded }
                     isOpen={showKundli}
                     onClose={() => setShowKundli(false)}
                     chatUser={callData?.userId}
+                    selectedProfiles={callData?.selectedProfiles || []}
+                    isMatchMaking={Boolean(callData?.isMatchMaking)}
                 />
             )}
             <PalmSessionModal

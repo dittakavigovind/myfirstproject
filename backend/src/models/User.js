@@ -136,12 +136,21 @@ const userSchema = new mongoose.Schema({
     },
     savedCharts: [{
         name: String,
+        gender: {
+            type: String,
+            enum: ['male', 'female', 'other'],
+            lowercase: true
+        },
         date: Date,
         time: String,
         place: String,
         lat: Number,
         lng: Number,
         timezone: Number,
+        hasSession: {
+            type: Boolean,
+            default: false
+        },
     }],
     // Astrologer Specific Fields
     expertise: { type: String },

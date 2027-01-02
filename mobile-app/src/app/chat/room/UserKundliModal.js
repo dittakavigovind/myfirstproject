@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { X, Star, Calendar, Clock, MapPin, Search, Edit2, ChevronDown, ChevronUp, Share2 } from "lucide-react";
+import { X, Star, Calendar, Clock, MapPin, Search, Edit2, ChevronDown, ChevronUp, Share2, Heart, Users } from "lucide-react";
 import api from "@/lib/api";
 import CosmicLoader from "@/components/CosmicLoader";
 import KundliChart from "@/components/KundliChart";
@@ -91,7 +91,42 @@ const DashaNode = ({ dasha, level = 0, chartLanguage }) => {
     );
 };
 
-export default function UserKundliModal({ isOpen, onClose, chatUser, onShareChart, isLive }) {
+const KOOTA_META = [
+    { key: "varna", label: "Varna", max: 1 },
+    { key: "vashya", label: "Vashya", max: 2 },
+    { key: "tara", label: "Tara", max: 3 },
+    { key: "yoni", label: "Yoni", max: 4 },
+    { key: "maitri", label: "Graha Maitri", max: 5 },
+    { key: "gana", label: "Gana", max: 6 },
+    { key: "bhakoot", label: "Bhakoot", max: 7 },
+    { key: "nadi", label: "Nadi", max: 8 }
+];
+
+const getMatchVerdict = (total) => {
+    if (total >= 28) return { label: "Excellent Match", color: "text-emerald-300 bg-emerald-500/20 border-emerald-400/40" };
+    if (total >= 24) return { label: "Very Good Match", color: "text-teal-300 bg-teal-500/20 border-teal-400/40" };
+    if (total >= 18) return { label: "Average / Acceptable", color: "text-amber-300 bg-amber-500/20 border-amber-400/40" };
+    return { label: "Low Compatibility", color: "text-rose-300 bg-rose-500/20 border-rose-400/40" };
+};
+
+const normalizeProfileDate = (dVal) => {
+    if (!dVal) return "";
+    if (typeof dVal === "string" && /^\d{4}-\d{2}-\d{2}/.test(dVal)) return dVal.slice(0, 10);
+    const d = new Date(dVal);
+    if (isNaN(d.getTime())) return "";
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+
+export default function UserKundliModal({
+    isOpen,
+    onClose,
+    chatUser,
+    selectedProfiles = [],
+    isMatchMaking = false,
+    onShareChart,
+    onShareMatchResult,
+    isLive
+}) {
     const { user } = useAuth();
     const [kundliData, setKundliData] = useState(null);
     const [loading, setLoading] = useState(false);
@@ -99,6 +134,19 @@ export default function UserKundliModal({ isOpen, onClose, chatUser, onShareChar
     const [activeTab, setActiveTab] = useState('kundali');
     const [chartStyle, setChartStyle] = useState('south');
     const [chartLanguage, setChartLanguage] = useState('English');
+
+    // Multi-profile & Match Making state
+    const profiles = Array.isArray(selectedProfiles) && selectedProfiles.length > 0 ? selectedProfiles : [];
+    const hasMultipleProfiles = profiles.length === 2;
+    const boyProfile = hasMultipleProfiles ? profiles.find(p => String(p.gender).toLowerCase() === 'male') : null;
+    const girlProfile = hasMultipleProfiles ? profiles.find(p => String(p.gender).toLowerCase() === 'female') : null;
+    const canShowMatchMaking = Boolean(isMatchMaking && hasMultipleProfiles && boyProfile && girlProfile);
+
+    const [selectedProfileIdx, setSelectedProfileIdx] = useState(0);
+    const [viewMode, setViewMode] = useState('chart'); // 'match' | 'chart'
+    const [matchData, setMatchData] = useState(null);
+    const [matchLoading, setMatchLoading] = useState(false);
+    const [matchError, setMatchError] = useState("");
     
     const [isEditing, setIsEditing] = useState(false);
     const [birthDetails, setBirthDetails] = useState({
@@ -115,15 +163,36 @@ export default function UserKundliModal({ isOpen, onClose, chatUser, onShareChar
         if (savedLang) setChartLanguage(savedLang);
     }, []);
 
+    // Reset profile switcher / default mode when modal opens
     useEffect(() => {
-        if (isOpen && chatUser?.birthDetails) {
+        if (!isOpen) return;
+        setSelectedProfileIdx(0);
+        setViewMode(canShowMatchMaking ? 'match' : 'chart');
+        setMatchData(null);
+        setMatchError("");
+        setIsEditing(false);
+    }, [isOpen, canShowMatchMaking]);
+
+    const activeProfile = profiles.length > 0 ? (profiles[selectedProfileIdx] || profiles[0]) : null;
+    const activeProfileKey = activeProfile
+        ? `${selectedProfileIdx}|${normalizeProfileDate(activeProfile.date)}|${activeProfile.time || ""}|${activeProfile.lat ?? ""}|${activeProfile.lng ?? ""}|${activeProfile.timezone ?? ""}|${activeProfile.place || ""}`
+        : `self|${normalizeProfileDate(chatUser?.birthDetails?.date || chatUser?.birthDetails?.dob)}|${chatUser?.birthDetails?.time || chatUser?.birthDetails?.tob || ""}|${chatUser?.birthDetails?.lat ?? chatUser?.birthDetails?.latitude ?? ""}|${chatUser?.birthDetails?.lng ?? chatUser?.birthDetails?.longitude ?? ""}`;
+
+    useEffect(() => {
+        if (!isOpen) return;
+        if (activeProfile) {
+            setBirthDetails({
+                date: normalizeProfileDate(activeProfile.date),
+                time: activeProfile.time || "",
+                lat: activeProfile.lat ?? 28.6139,
+                lng: activeProfile.lng ?? 77.2090,
+                timezone: activeProfile.timezone ? parseFloat(activeProfile.timezone) : 5.5,
+                place: activeProfile.place || "New Delhi, India"
+            });
+            setIsEditing(false);
+        } else if (chatUser?.birthDetails) {
             const bd = chatUser.birthDetails;
-            let formattedDate = "";
-            if (bd.date) {
-                formattedDate = new Date(bd.date).toISOString().split('T')[0];
-            } else if (bd.dob) {
-                formattedDate = new Date(bd.dob).toISOString().split('T')[0];
-            }
+            const formattedDate = normalizeProfileDate(bd.date || bd.dob);
             
             setBirthDetails({
                 date: formattedDate,
@@ -136,13 +205,61 @@ export default function UserKundliModal({ isOpen, onClose, chatUser, onShareChar
             
             setIsEditing(false);
         }
-    }, [isOpen, chatUser]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isOpen, activeProfileKey]);
 
     useEffect(() => {
-        if (isOpen && birthDetails.date && birthDetails.time && !isEditing) {
+        if (isOpen && viewMode === 'chart' && birthDetails.date && birthDetails.time && !isEditing) {
             fetchKundli(birthDetails);
         }
-    }, [isOpen, birthDetails, isEditing]);
+    }, [isOpen, viewMode, birthDetails, isEditing]);
+
+    useEffect(() => {
+        if (!isOpen || !canShowMatchMaking || viewMode !== 'match') return;
+        if (matchData) return;
+
+        let cancelled = false;
+        const fetchMatch = async () => {
+            setMatchLoading(true);
+            setMatchError("");
+            try {
+                const payload = {
+                    boy: {
+                        date: normalizeProfileDate(boyProfile.date),
+                        time: boyProfile.time,
+                        lat: boyProfile.lat ?? 28.6139,
+                        lng: boyProfile.lng ?? 77.2090,
+                        timezone: boyProfile.timezone ? parseFloat(boyProfile.timezone) : 5.5
+                    },
+                    girl: {
+                        date: normalizeProfileDate(girlProfile.date),
+                        time: girlProfile.time,
+                        lat: girlProfile.lat ?? 28.6139,
+                        lng: girlProfile.lng ?? 77.2090,
+                        timezone: girlProfile.timezone ? parseFloat(girlProfile.timezone) : 5.5
+                    }
+                };
+                const res = await api.post('/astro/match', payload);
+                if (!cancelled) {
+                    if (res.data?.success && res.data?.data) {
+                        setMatchData(res.data.data);
+                    } else {
+                        setMatchError("Failed to calculate Match Making.");
+                    }
+                }
+            } catch (err) {
+                if (!cancelled) {
+                    console.error(err);
+                    setMatchError("Could not calculate Gun Milan results.");
+                }
+            } finally {
+                if (!cancelled) setMatchLoading(false);
+            }
+        };
+
+        fetchMatch();
+        return () => { cancelled = true; };
+    }, [isOpen, canShowMatchMaking, viewMode, boyProfile, girlProfile, matchData]);
 
     const fetchKundli = async (details) => {
         setLoading(true);
@@ -202,12 +319,26 @@ export default function UserKundliModal({ isOpen, onClose, chatUser, onShareChar
                         <div className="w-10 h-10 rounded-full bg-electric-violet/20 flex items-center justify-center border border-electric-violet/30">
                             <Star size={20} className="text-solar-gold" />
                         </div>
-                        <div>
-                            <h2 className="text-white font-black text-sm">
-                                {user?.role === 'astrologer' ? maskUserName(chatUser?.name || "Seeker") : (chatUser?.name || "Seeker")}'s Kundali
+                        <div className="min-w-0">
+                            <h2 className="text-white font-black text-sm truncate">
+                                {viewMode === 'match' && canShowMatchMaking
+                                    ? "Gun Milan / Match Making"
+                                    : (() => {
+                                        const rawName = activeProfile?.name || chatUser?.name || "Seeker";
+                                        const displayName = (user?.role === 'astrologer' && !canShowMatchMaking)
+                                            ? maskUserName(rawName)
+                                            : rawName;
+                                        return `${displayName}'s Kundali`;
+                                    })()}
                             </h2>
-                            <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">
-                                {isEditing ? "Update Details" : "Live Horoscope Map"}
+                            <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider truncate">
+                                {isEditing
+                                    ? "Update Details"
+                                    : viewMode === 'match' && canShowMatchMaking
+                                        ? `${boyProfile.name} & ${girlProfile.name}`
+                                        : activeProfile
+                                            ? `${activeProfile.isSelf ? "Self" : "Saved Profile"}${activeProfile.gender ? ` • ${activeProfile.gender === 'male' ? 'Boy' : activeProfile.gender === 'female' ? 'Girl' : activeProfile.gender}` : ""}`
+                                            : "Live Horoscope Map"}
                             </p>
                         </div>
                     </div>
@@ -230,9 +361,218 @@ export default function UserKundliModal({ isOpen, onClose, chatUser, onShareChar
                     </button>
                 </div>
 
+                {/* Multi-Profile / Match Making Switcher Bar */}
+                {(canShowMatchMaking || hasMultipleProfiles) && !isEditing && (
+                    <div className="px-3 pt-2.5 pb-2 border-b border-white/10 bg-black/20 shrink-0">
+                        <div className="flex items-center gap-1.5 bg-white/5 p-1 rounded-xl">
+                            {canShowMatchMaking && (
+                                <button
+                                    type="button"
+                                    onClick={() => setViewMode('match')}
+                                    className={`flex-1 py-2 px-2 rounded-lg text-[10px] font-black uppercase tracking-wider flex items-center justify-center gap-1 transition-all ${
+                                        viewMode === 'match'
+                                            ? 'bg-gradient-to-r from-pink-500 to-rose-500 text-white shadow-md'
+                                            : 'text-slate-300 hover:text-white'
+                                    }`}
+                                >
+                                    <Heart size={11} />
+                                    <span className="truncate">Gun Milan</span>
+                                </button>
+                            )}
+                            {profiles.map((prof, idx) => {
+                                const isActiveProf = viewMode === 'chart' && selectedProfileIdx === idx;
+                                const labelName = canShowMatchMaking
+                                    ? (prof.name || `Profile ${idx + 1}`)
+                                    : (user?.role === 'astrologer' ? maskUserName(prof.name || `Profile ${idx + 1}`) : (prof.name || `Profile ${idx + 1}`));
+                                return (
+                                    <button
+                                        key={`${prof.name}-${idx}`}
+                                        type="button"
+                                        onClick={() => {
+                                            setSelectedProfileIdx(idx);
+                                            setViewMode('chart');
+                                        }}
+                                        className={`flex-1 py-2 px-2 rounded-lg text-[10px] font-bold flex items-center justify-center gap-1 transition-all min-w-0 ${
+                                            isActiveProf
+                                                ? 'bg-electric-violet text-white shadow-md'
+                                                : 'text-slate-300 hover:text-white'
+                                        }`}
+                                    >
+                                        <Users size={11} className="shrink-0" />
+                                        <span className="truncate">{labelName}</span>
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    </div>
+                )}
+
                 {/* Content */}
                 <div className="flex-1 overflow-y-auto overscroll-y-none p-2 pb-20">
-                    {isEditing ? (
+                    {viewMode === 'match' && canShowMatchMaking ? (
+                        <div className="space-y-3 p-1">
+                            {matchLoading ? (
+                                <div className="py-20 flex justify-center">
+                                    <CosmicLoader size="md" message="Calculating Gun Milan..." />
+                                </div>
+                            ) : matchError ? (
+                                <div className="text-center py-10">
+                                    <p className="text-rose-400 text-sm">{matchError}</p>
+                                </div>
+                            ) : matchData?.score ? (
+                                (() => {
+                                    const scoreObj = matchData.score;
+                                    const total = scoreObj.total ?? 0;
+                                    const minPass = scoreObj.minPass ?? 18;
+                                    const verdict = getMatchVerdict(total);
+                                    const details = scoreObj.details || {};
+                                    const boyInfo = matchData.boy || scoreObj.boy || {};
+                                    const girlInfo = matchData.girl || scoreObj.girl || {};
+
+                                    const handleShareMatch = () => {
+                                        if (!onShareMatchResult) return;
+                                        const payload = {
+                                            boyName: boyProfile.name,
+                                            girlName: girlProfile.name,
+                                            boyDate: normalizeProfileDate(boyProfile.date),
+                                            boyTime: boyProfile.time || "",
+                                            girlDate: normalizeProfileDate(girlProfile.date),
+                                            girlTime: girlProfile.time || "",
+                                            total,
+                                            maxTotal: 36,
+                                            minPass,
+                                            verdict: verdict.label,
+                                            details,
+                                            boy: {
+                                                rasi: boyInfo.bhakoot || boyInfo.rasi || boyInfo.sign || "",
+                                                nakshatra: boyInfo.tara || boyInfo.nakshatra || "",
+                                                varna: boyInfo.varna || "",
+                                                vashya: boyInfo.vashya || "",
+                                                yoni: boyInfo.yoni || "",
+                                                gana: boyInfo.gana || "",
+                                                nadi: boyInfo.nadi || ""
+                                            },
+                                            girl: {
+                                                rasi: girlInfo.bhakoot || girlInfo.rasi || girlInfo.sign || "",
+                                                nakshatra: girlInfo.tara || girlInfo.nakshatra || "",
+                                                varna: girlInfo.varna || "",
+                                                vashya: girlInfo.vashya || "",
+                                                yoni: girlInfo.yoni || "",
+                                                gana: girlInfo.gana || "",
+                                                nadi: girlInfo.nadi || ""
+                                            }
+                                        };
+                                        onShareMatchResult(payload);
+                                    };
+
+                                    return (
+                                        <>
+                                            {/* Total Score Card */}
+                                            <div className="glass-panel p-4 rounded-3xl border border-pink-400/25 bg-gradient-to-br from-pink-500/15 via-violet-500/10 to-transparent text-center">
+                                                <p className="text-[10px] font-black uppercase tracking-widest text-pink-200/80 mb-1">
+                                                    Ashta Koot Gun Milan
+                                                </p>
+                                                <div className="flex items-baseline justify-center gap-1 my-1">
+                                                    <span className="text-4xl font-black text-white">{total}</span>
+                                                    <span className="text-base font-bold text-slate-400">/ 36</span>
+                                                </div>
+                                                <span className={`inline-block mt-1 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider border ${verdict.color}`}>
+                                                    {verdict.label}
+                                                </span>
+                                                <p className="text-[10px] text-slate-400 mt-2">
+                                                    Minimum passing score: {minPass}/36
+                                                </p>
+
+                                                {isLive && onShareMatchResult && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={handleShareMatch}
+                                                        className="mt-3 w-full py-2.5 rounded-xl bg-gradient-to-r from-pink-500 to-electric-violet text-white text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-pink-500/25 active:scale-[0.98] transition-all"
+                                                    >
+                                                        <Share2 size={14} />
+                                                        <span>Share Match Result in Chat</span>
+                                                    </button>
+                                                )}
+                                            </div>
+
+                                            {/* Couple Details (Full Unmasked Names) */}
+                                            <div className="grid grid-cols-2 gap-2.5">
+                                                <div className="glass-panel p-3 rounded-2xl border border-sky-400/20 bg-sky-500/5">
+                                                    <span className="text-[9px] font-black uppercase tracking-wider text-sky-300">Boy</span>
+                                                    <p className="text-xs font-black text-white mt-0.5 break-words">{boyProfile.name}</p>
+                                                    <p className="text-[10px] text-slate-400 mt-1">
+                                                        {normalizeProfileDate(boyProfile.date)} • {boyProfile.time}
+                                                    </p>
+                                                    <div className="mt-2 space-y-0.5 text-[10px]">
+                                                        {(boyInfo.bhakoot || boyInfo.rasi || boyInfo.sign) && (
+                                                            <p className="text-slate-300"><span className="text-slate-500">Rashi:</span> {translateSign(boyInfo.bhakoot || boyInfo.rasi || boyInfo.sign, chartLanguage)}</p>
+                                                        )}
+                                                        {(boyInfo.tara || boyInfo.nakshatra) && (
+                                                            <p className="text-slate-300"><span className="text-slate-500">Nak:</span> {translateNakshatra(boyInfo.tara || boyInfo.nakshatra, chartLanguage)}</p>
+                                                        )}
+                                                        {boyInfo.nadi && (
+                                                            <p className="text-slate-300"><span className="text-slate-500">Nadi:</span> {boyInfo.nadi}</p>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                                <div className="glass-panel p-3 rounded-2xl border border-pink-400/20 bg-pink-500/5">
+                                                    <span className="text-[9px] font-black uppercase tracking-wider text-pink-300">Girl</span>
+                                                    <p className="text-xs font-black text-white mt-0.5 break-words">{girlProfile.name}</p>
+                                                    <p className="text-[10px] text-slate-400 mt-1">
+                                                        {normalizeProfileDate(girlProfile.date)} • {girlProfile.time}
+                                                    </p>
+                                                    <div className="mt-2 space-y-0.5 text-[10px]">
+                                                        {(girlInfo.bhakoot || girlInfo.rasi || girlInfo.sign) && (
+                                                            <p className="text-slate-300"><span className="text-slate-500">Rashi:</span> {translateSign(girlInfo.bhakoot || girlInfo.rasi || girlInfo.sign, chartLanguage)}</p>
+                                                        )}
+                                                        {(girlInfo.tara || girlInfo.nakshatra) && (
+                                                            <p className="text-slate-300"><span className="text-slate-500">Nak:</span> {translateNakshatra(girlInfo.tara || girlInfo.nakshatra, chartLanguage)}</p>
+                                                        )}
+                                                        {girlInfo.nadi && (
+                                                            <p className="text-slate-300"><span className="text-slate-500">Nadi:</span> {girlInfo.nadi}</p>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            {/* 8 Kootas Breakdown */}
+                                            <div className="glass-panel p-3 rounded-2xl border border-white/10">
+                                                <h3 className="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-2.5">
+                                                    8 Koota Breakdown
+                                                </h3>
+                                                <div className="space-y-1.5">
+                                                    {KOOTA_META.map((k) => {
+                                                        const pts = details[k.key] ?? 0;
+                                                        const pct = Math.min(100, Math.round((pts / k.max) * 100));
+                                                        return (
+                                                            <div key={k.key} className="bg-white/5 rounded-xl px-3 py-2">
+                                                                <div className="flex items-center justify-between text-xs mb-1">
+                                                                    <span className="font-bold text-slate-200">{k.label}</span>
+                                                                    <span className={`font-black ${pts === 0 ? 'text-rose-400' : pts === k.max ? 'text-emerald-300' : 'text-amber-300'}`}>
+                                                                        {pts} / {k.max}
+                                                                    </span>
+                                                                </div>
+                                                                <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+                                                                    <div
+                                                                        className={`h-full rounded-full ${pts === 0 ? 'bg-rose-500' : pts === k.max ? 'bg-emerald-400' : 'bg-amber-400'}`}
+                                                                        style={{ width: `${pct}%` }}
+                                                                    />
+                                                                </div>
+                                                            </div>
+                                                        );
+                                                    })}
+                                                </div>
+                                            </div>
+                                        </>
+                                    );
+                                })()
+                            ) : (
+                                <div className="text-center py-10 opacity-60">
+                                    <p className="text-xs text-slate-400">Match Making data unavailable.</p>
+                                </div>
+                            )}
+                        </div>
+                    ) : isEditing ? (
                         <form onSubmit={handleUpdate} className="space-y-4">
                             <div className="glass-panel p-4 rounded-2xl border-white/10">
                                 <h3 className="text-xs font-black text-electric-violet uppercase tracking-widest mb-4">Birth Details</h3>

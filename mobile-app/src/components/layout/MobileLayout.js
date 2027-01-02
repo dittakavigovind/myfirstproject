@@ -141,7 +141,7 @@ export default function MobileLayout({ children }) {
             {!isSpecialPage && !isProfile && <ModernHeader />}
 
             <main 
-                className={`relative z-10 flex-1 overflow-hidden ${isSpecialPage ? '' : 'px-4 pb-24'}`}
+                className={`relative z-10 flex-1 overflow-hidden ${isSpecialPage ? '' : isProfile ? 'px-4' : 'px-4 pb-24'}`}
             >
                 {isSpecialPage ? (
                     <div className="h-full">
@@ -156,7 +156,7 @@ export default function MobileLayout({ children }) {
                 )}
             </main>
 
-            {!isSpecialPage && <BottomNav />}
+            {!isSpecialPage && !isProfile && <BottomNav />}
         </div>
     );
 }

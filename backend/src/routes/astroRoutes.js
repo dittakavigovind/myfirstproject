@@ -27,6 +27,7 @@ router.delete('/astrologers/:id', protect, authorize('admin', 'manager'), astroC
 
 router.post('/save-profile', protect, astroController.saveBirthDetails);
 router.post('/save-chart', protect, astroController.saveSavedChart);
+router.put('/update-chart/:id', protect, astroController.updateSavedChart);
 router.delete('/delete-chart/:id', protect, astroController.deleteSavedChart);
 router.post('/geocode', astroController.getGeocode);
 router.get('/search-locations', astroController.searchLocations);

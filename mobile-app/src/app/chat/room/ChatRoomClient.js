@@ -17,6 +17,7 @@ import CosmicLoader from "@/components/CosmicLoader";
 import UserKundliModal from "./UserKundliModal";
 import AIInsightsPanel from "@/components/AIInsightsPanel";
 import PalmSessionModal from "@/components/PalmSessionModal";
+import SelectProfileSheet from "@/components/SelectProfileSheet";
 import { maskUserName, containsContactInfo, getContactViolationType, containsAbusiveLanguage } from "@/utils/maskUtils";
 import { motion, AnimatePresence } from "framer-motion";
 import { Capacitor } from "@capacitor/core";
@@ -72,6 +73,9 @@ export default function ChatRoomClient() {
     const [isAstroTyping, setIsAstroTyping] = useState(false);
     const [astrologer, setAstrologer] = useState(null);
     const [chatUser, setChatUser] = useState(null);
+    const [sessionProfiles, setSessionProfiles] = useState([]);
+    const [sessionIsMatchMaking, setSessionIsMatchMaking] = useState(false);
+    const [reconnectProfileRequest, setReconnectProfileRequest] = useState(null); // { mode: 'chat'|'call', keepHistory?: boolean }
     const [showKundli, setShowKundli] = useState(false);
     const [showAIInsights, setShowAIInsights] = useState(false);
     const [palmImages, setPalmImages] = useState([]);
@@ -311,6 +315,8 @@ export default function ChatRoomClient() {
                     const rawAstro = data.session.astrologerId || data.session.astrologer;
                     setAstrologer(rawAstro);
                     setChatUser(data.session.userId);
+                    setSessionProfiles(Array.isArray(data.session.selectedProfiles) ? data.session.selectedProfiles : []);
+                    setSessionIsMatchMaking(Boolean(data.session.isMatchMaking));
                     if (Array.isArray(data.session.palmImages)) {
                         setPalmImages(data.session.palmImages);
                     }
@@ -985,6 +991,28 @@ export default function ChatRoomClient() {
         }
     };
 
+    const handleShareMatchResult = async (matchPayload) => {
+        if (!firebaseReady || !roomId || !matchPayload) return;
+        try {
+            const messagesRef = collection(db, 'chat_sessions', roomId, 'messages');
+            const msgPayload = {
+                content: `Gun Milan / Match Making: ${matchPayload.boyName} & ${matchPayload.girlName} — ${matchPayload.total}/${matchPayload.maxTotal || 36} (${matchPayload.verdict})`,
+                mediaType: 'matchmaking_card',
+                matchData: matchPayload,
+                senderId: user.astrologerId || user._id || user.id,
+                senderModel: user.role === 'astrologer' ? 'Astrologer' : 'User',
+                status: 'sent',
+                createdAt: Date.now()
+            };
+            await addDoc(messagesRef, msgPayload);
+            toast.success("Match Making result shared!");
+            setShowKundli(false);
+        } catch (error) {
+            console.error("Error sharing match result:", error);
+            toast.error("Failed to share match result");
+        }
+    };
+
     if (loading || authLoading) return <CosmicLoader message="Opening the cosmic portal..." />;
 
     const partner = user?.role === 'astrologer' ? chatUser : astrologer;
@@ -1097,7 +1125,7 @@ export default function ChatRoomClient() {
     const isAstroAvailable = Boolean(isAstroOnline && !astrologer?.isBusy);
     const isAstroBusy = Boolean(astrologer?.isBusy);
 
-    const handleStartNewConsultation = async (keepHistory = true) => {
+    const handleStartNewConsultation = async (keepHistory = true, profileOptions = null) => {
         if (!user || user.isGuest) {
             setShowConnectModal(false);
             toast.error("Please sign in to start a consultation.");
@@ -1106,20 +1134,34 @@ export default function ChatRoomClient() {
         }
         const astroId = astrologer?._id || astrologer?.id;
         if (!astroId) return;
-        setConnectLoading(true);
-        try {
-            const chatRate = astrologer.charges?.chatPerMinute || 10;
-            const minRequired = chatRate * 3;
-            if ((user?.walletBalance || 0) < minRequired) {
-                toast.error(`Minimum ₹${minRequired} (3 mins) required. Please recharge.`);
-                setShowConnectModal(false);
-                router.push('/wallet');
+
+        const chatRate = astrologer.charges?.chatPerMinute || 10;
+        const minRequired = chatRate * 3;
+        if ((user?.walletBalance || 0) < minRequired) {
+            toast.error(`Minimum ₹${minRequired} (3 mins) required. Please recharge.`);
+            setShowConnectModal(false);
+            router.push('/wallet');
+            return;
+        }
+
+        // Open Select Profile sheet only when astrologer is online & available
+        if (!profileOptions) {
+            if (!astrologer?.isChatOnline || astrologer?.isBusy) {
+                toast.error(astrologer?.isBusy ? 'Astrologer is currently busy.' : 'Astrologer is currently offline for chat.');
                 return;
             }
+            setShowConnectModal(false);
+            setReconnectProfileRequest({ mode: 'chat', keepHistory });
+            return;
+        }
 
+        setConnectLoading(true);
+        try {
             const payload = {
                 astrologerId: astroId,
-                sessionType: 'chat'
+                sessionType: 'chat',
+                selectedProfiles: profileOptions.selectedProfiles || [],
+                isMatchMaking: Boolean(profileOptions.isMatchMaking)
             };
             if (keepHistory && roomId) {
                 payload.previousRoomId = roomId;
@@ -1127,6 +1169,7 @@ export default function ChatRoomClient() {
 
             const { data } = await api.post('/chat/start-paid', payload);
             if (data.success && data.roomId) {
+                setReconnectProfileRequest(null);
                 setShowConnectModal(false);
                 toast.success('Consultation initiated! Connecting...');
                 setIsReadOnly(false);
@@ -1147,7 +1190,7 @@ export default function ChatRoomClient() {
         }
     };
 
-    const handleStartCall = async () => {
+    const handleStartCall = async (profileOptions = null) => {
         if (!user || user.isGuest) {
             setShowConnectModal(false);
             toast.error("Please sign in to start a consultation.");
@@ -1156,22 +1199,37 @@ export default function ChatRoomClient() {
         }
         const astroId = astrologer?._id || astrologer?.id;
         if (!astroId) return;
-        setConnectLoading(true);
-        try {
-            const callRate = astrologer.charges?.callPerMinute || 20;
-            const minRequired = callRate * 3;
-            if ((user?.walletBalance || 0) < minRequired) {
-                toast.error(`Minimum ₹${minRequired} (3 mins) required. Please recharge.`);
-                setShowConnectModal(false);
-                router.push('/wallet');
+
+        const callRate = astrologer.charges?.callPerMinute || 20;
+        const minRequired = callRate * 3;
+        if ((user?.walletBalance || 0) < minRequired) {
+            toast.error(`Minimum ₹${minRequired} (3 mins) required. Please recharge.`);
+            setShowConnectModal(false);
+            router.push('/wallet');
+            return;
+        }
+
+        // Open Select Profile sheet only when astrologer is online & available
+        if (!profileOptions) {
+            if (!astrologer?.isVoiceOnline || astrologer?.isBusy) {
+                toast.error(astrologer?.isBusy ? 'Astrologer is currently busy.' : 'Astrologer is currently offline for calls.');
                 return;
             }
+            setShowConnectModal(false);
+            setReconnectProfileRequest({ mode: 'call' });
+            return;
+        }
 
+        setConnectLoading(true);
+        try {
             const { data } = await api.post('/chat/start-paid', {
                 astrologerId: astroId,
-                sessionType: 'audio'
+                sessionType: 'audio',
+                selectedProfiles: profileOptions.selectedProfiles || [],
+                isMatchMaking: Boolean(profileOptions.isMatchMaking)
             });
             if (data.success && data.roomId) {
+                setReconnectProfileRequest(null);
                 setShowConnectModal(false);
                 toast.success('Call initiated!');
                 window.dispatchEvent(new CustomEvent('start-global-call', { detail: { roomId: data.roomId } }));
@@ -1711,23 +1769,67 @@ export default function ChatRoomClient() {
                                         </div>
                                     )}
 
-                                    {msg.mediaUrl && (
-                                        <div className="mb-2 rounded-xl overflow-hidden">
-                                            {msg.mediaType?.startsWith('image/') ? (
-                                                <img 
-                                                    src={msg.mediaUrl} 
-                                                    alt="attachment" 
-                                                    className="w-full h-auto max-h-48 object-cover rounded-lg cursor-pointer hover:opacity-90 transition-opacity" 
-                                                    onClick={() => setSelectedImage(msg.mediaUrl)}
-                                                />
-                                            ) : (
-                                                <a href={msg.mediaUrl} target="_blank" rel="noopener noreferrer" className="text-sm underline flex items-center gap-1">
-                                                    <Paperclip size={14} /> Download File
-                                                </a>
+                                    {msg.mediaType === 'matchmaking_card' && msg.matchData ? (
+                                        <div className="mb-2 rounded-2xl border border-pink-400/35 bg-[#121636]/90 p-3 min-w-[230px] text-white">
+                                            <div className="flex items-center justify-between gap-2 mb-2">
+                                                <span className="text-[9px] font-black uppercase tracking-widest text-pink-300">
+                                                    Gun Milan Report
+                                                </span>
+                                                <span className="px-2 py-0.5 rounded-full text-[9px] font-black bg-pink-500/20 text-pink-200 border border-pink-400/30">
+                                                    {msg.matchData.total}/{msg.matchData.maxTotal || 36}
+                                                </span>
+                                            </div>
+                                            <div className="text-[11px] font-bold text-white leading-snug mb-1.5">
+                                                <span className="text-sky-300">{msg.matchData.boyName}</span>
+                                                <span className="mx-1.5 text-pink-400">♥</span>
+                                                <span className="text-pink-300">{msg.matchData.girlName}</span>
+                                            </div>
+                                            {msg.matchData.verdict && (
+                                                <p className="text-[10px] font-bold text-emerald-300 mb-2">
+                                                    {msg.matchData.verdict} (Min {msg.matchData.minPass || 18}/36)
+                                                </p>
+                                            )}
+                                            {msg.matchData.details && (
+                                                <div className="grid grid-cols-2 gap-1 text-[9px]">
+                                                    {[
+                                                        { k: 'varna', l: 'Varna', m: 1 },
+                                                        { k: 'vashya', l: 'Vashya', m: 2 },
+                                                        { k: 'tara', l: 'Tara', m: 3 },
+                                                        { k: 'yoni', l: 'Yoni', m: 4 },
+                                                        { k: 'maitri', l: 'Maitri', m: 5 },
+                                                        { k: 'gana', l: 'Gana', m: 6 },
+                                                        { k: 'bhakoot', l: 'Bhakoot', m: 7 },
+                                                        { k: 'nadi', l: 'Nadi', m: 8 }
+                                                    ].map(({ k, l, m }) => (
+                                                        <div key={k} className="flex items-center justify-between bg-white/5 rounded-md px-1.5 py-1">
+                                                            <span className="text-slate-300">{l}</span>
+                                                            <span className="font-black text-white">{msg.matchData.details[k] ?? 0}/{m}</span>
+                                                        </div>
+                                                    ))}
+                                                </div>
                                             )}
                                         </div>
+                                    ) : (
+                                        <>
+                                            {msg.mediaUrl && (
+                                                <div className="mb-2 rounded-xl overflow-hidden">
+                                                    {msg.mediaType?.startsWith('image/') ? (
+                                                        <img 
+                                                            src={msg.mediaUrl} 
+                                                            alt="attachment" 
+                                                            className="w-full h-auto max-h-48 object-cover rounded-lg cursor-pointer hover:opacity-90 transition-opacity" 
+                                                            onClick={() => setSelectedImage(msg.mediaUrl)}
+                                                        />
+                                                    ) : (
+                                                        <a href={msg.mediaUrl} target="_blank" rel="noopener noreferrer" className="text-sm underline flex items-center gap-1">
+                                                            <Paperclip size={14} /> Download File
+                                                        </a>
+                                                    )}
+                                                </div>
+                                            )}
+                                            <p className="text-[13px] font-medium leading-relaxed mb-1">{msg.content}</p>
+                                        </>
                                     )}
-                                    <p className="text-[13px] font-medium leading-relaxed mb-1">{msg.content}</p>
                                     <div className={`flex items-center ${isMe ? 'justify-end' : 'justify-start'} gap-1.5 opacity-60`}>
                                         <span className="text-[8px] font-black uppercase tracking-tighter">
                                             {formatMsgTime(msg.createdAt)}
@@ -2016,9 +2118,28 @@ export default function ChatRoomClient() {
             <UserKundliModal 
                 isOpen={showKundli} 
                 onClose={() => setShowKundli(false)} 
-                chatUser={chatUser} 
+                chatUser={chatUser}
+                selectedProfiles={sessionProfiles}
+                isMatchMaking={sessionIsMatchMaking}
                 onShareChart={handleShareChart}
+                onShareMatchResult={handleShareMatchResult}
                 isLive={sessionActive}
+            />
+
+            {/* Select Profile Sheet for Reconnect Chat / Call */}
+            <SelectProfileSheet
+                isOpen={Boolean(reconnectProfileRequest)}
+                onClose={() => { if (!connectLoading) setReconnectProfileRequest(null); }}
+                mode={reconnectProfileRequest?.mode === 'call' ? 'call' : 'chat'}
+                astrologerName={astrologer?.displayName || ""}
+                submitting={connectLoading}
+                onConfirm={(opts) => {
+                    if (reconnectProfileRequest?.mode === 'call') {
+                        handleStartCall(opts);
+                    } else {
+                        handleStartNewConsultation(reconnectProfileRequest?.keepHistory ?? true, opts);
+                    }
+                }}
             />
 
             {/* Palmistry Photo Upload & Inspector Modal */}
@@ -2195,7 +2316,7 @@ export default function ChatRoomClient() {
                                     return (
                                         <div className="space-y-2.5">
                                             <button
-                                                onClick={handleStartCall}
+                                                onClick={() => handleStartCall()}
                                                 disabled={connectLoading}
                                                 className="w-full py-3.5 bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs uppercase tracking-wider rounded-xl shadow-lg shadow-emerald-600/30 flex items-center justify-center gap-2 transition-all active:scale-98 disabled:opacity-50"
                                             >

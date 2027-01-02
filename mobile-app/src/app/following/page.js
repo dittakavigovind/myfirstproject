@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import CosmicCard from "@/components/CosmicCard";
+import SelectProfileSheet from "@/components/SelectProfileSheet";
 import { Award, MessageCircle, Phone, Heart, ChevronLeft, Star, Check } from "lucide-react";
 import api from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
@@ -14,7 +15,7 @@ export default function Following() {
     const router = useRouter();
     const { user, loading: authLoading } = useAuth();
     const { socket } = useSocket();
-    const { startChat, startCall, loading: initiating, error: consultError } = useConsultation();
+    const { startChat, startCall, loading: initiating, error: consultError, profileSheetProps } = useConsultation();
     const [following, setFollowing] = useState([]);
     const [loading, setLoading] = useState(true);
 
@@ -168,7 +169,7 @@ export default function Following() {
                                             disabled={initiating || !astro.isChatOnline || astro.isBusy}
                                             onClick={(e) => {
                                                 e.stopPropagation();
-                                                startChat(astro._id, astro.charges?.chatPerMinute || astro.chatRate || 25);
+                                                startChat(astro._id, astro.charges?.chatPerMinute || astro.chatRate || 25, astro.displayName || "");
                                             }}
                                             className={`w-[66px] py-1.5 rounded-xl border flex flex-col items-center justify-center transition-all ${
                                                 (astro.isChatOnline && !astro.isBusy) 
@@ -187,7 +188,7 @@ export default function Following() {
                                             disabled={initiating || !astro.isVoiceOnline || astro.isBusy}
                                             onClick={(e) => {
                                                 e.stopPropagation();
-                                                startCall(astro._id, astro.charges?.callPerMinute || astro.callRate || 25);
+                                                startCall(astro._id, astro.charges?.callPerMinute || astro.callRate || 25, astro.displayName || "");
                                             }}
                                             className={`w-[66px] py-1.5 rounded-xl border flex flex-col items-center justify-center transition-all ${
                                                 (astro.isVoiceOnline && !astro.isBusy) 
@@ -210,6 +211,7 @@ export default function Following() {
 
             <div className="h-10" />
         </div>
+        <SelectProfileSheet {...profileSheetProps} />
         </>
     );
 }

@@ -1961,7 +1961,9 @@ function AddAstrologerForm({ onSuccess, initialData, allMembers = [], astroList 
     const [formData, setFormData] = useState({
         userId: '', phone: '',
         displayName: '', bio: '', image: '', skills: [], languages: [], location: '', rating: '4.5', experienceYears: '5', gender: '',
-        chatCharge: '15', callCharge: '15', videoCharge: '15', badgeText: ''
+        chatCharge: '15', callCharge: '15', videoCharge: '15',
+        originalChatCharge: '', originalCallCharge: '', originalVideoCharge: '',
+        badgeText: ''
     });
 
     const [skillOptions, setSkillOptions] = useState(() =>
@@ -2069,6 +2071,9 @@ function AddAstrologerForm({ onSuccess, initialData, allMembers = [], astroList 
                 chatCharge: initialData.charges?.chatPerMinute || '15',
                 callCharge: initialData.charges?.callPerMinute || '15',
                 videoCharge: initialData.charges?.videoPerMinute || '15',
+                originalChatCharge: initialData.charges?.originalChatPerMinute > 0 ? String(initialData.charges.originalChatPerMinute) : '',
+                originalCallCharge: initialData.charges?.originalCallPerMinute > 0 ? String(initialData.charges.originalCallPerMinute) : '',
+                originalVideoCharge: initialData.charges?.originalVideoPerMinute > 0 ? String(initialData.charges.originalVideoPerMinute) : '',
                 badgeText: initialData.badgeText || ''
             });
         }
@@ -2157,7 +2162,10 @@ function AddAstrologerForm({ onSuccess, initialData, allMembers = [], astroList 
                 charges: {
                     chatPerMinute: chatC,
                     callPerMinute: callC,
-                    videoPerMinute: videoC
+                    videoPerMinute: videoC,
+                    originalChatPerMinute: Math.max(0, parseFloat(formData.originalChatCharge) || 0),
+                    originalCallPerMinute: Math.max(0, parseFloat(formData.originalCallCharge) || 0),
+                    originalVideoPerMinute: Math.max(0, parseFloat(formData.originalVideoCharge) || 0),
                 },
                 badgeText: formData.badgeText
             };
@@ -2392,6 +2400,18 @@ function AddAstrologerForm({ onSuccess, initialData, allMembers = [], astroList 
                     <InputGroup label="Chat Charge (Min ₹15)" name="chatCharge" value={formData.chatCharge} type="number" placeholder="Min 15" onChange={handleChange} required />
                     <InputGroup label="Voice Call (Min ₹15)" name="callCharge" value={formData.callCharge} type="number" placeholder="Min 15" onChange={handleChange} />
                     <InputGroup label="Video Call (Min ₹15)" name="videoCharge" value={formData.videoCharge} type="number" placeholder="Min 15" onChange={handleChange} />
+                </div>
+
+                {/* Row 6: Optional Strikethrough (Original / MRP) Prices */}
+                <div className="md:col-span-2">
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                        <InputGroup label="Original Chat Price (Strikethrough)" name="originalChatCharge" value={formData.originalChatCharge} type="number" min="0" placeholder="Optional e.g. 32" onChange={handleChange} />
+                        <InputGroup label="Original Voice Price (Strikethrough)" name="originalCallCharge" value={formData.originalCallCharge} type="number" min="0" placeholder="Optional e.g. 32" onChange={handleChange} />
+                        <InputGroup label="Original Video Price (Strikethrough)" name="originalVideoCharge" value={formData.originalVideoCharge} type="number" min="0" placeholder="Optional e.g. 40" onChange={handleChange} />
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-1.5">
+                        Leave blank or 0 to hide. Shown crossed out in the app only when higher than the active charge.
+                    </p>
                 </div>
             </Section>
 

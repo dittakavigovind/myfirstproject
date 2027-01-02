@@ -272,7 +272,7 @@ exports.updateAstrologerSettings = async (req, res) => {
             return res.status(404).json({ message: 'Astrologer not found' });
         }
 
-        const { commissionRate, isVerified, verificationStatus, fakeFollowers, badgeText, features, isPinned, pinOrder, pinStartTime, pinEndTime, tdsPercentage, pgPercentage } = req.body;
+        const { commissionRate, isVerified, verificationStatus, fakeFollowers, badgeText, features, isPinned, pinOrder, pinStartTime, pinEndTime, tdsPercentage, pgPercentage, chatPerMinute, callPerMinute, videoPerMinute, originalChatPerMinute, originalCallPerMinute, originalVideoPerMinute } = req.body;
 
         if (isPinned === true) {
             const start = pinStartTime ? new Date(pinStartTime) : (astrologer.pinStartTime || new Date());
@@ -307,13 +307,48 @@ exports.updateAstrologerSettings = async (req, res) => {
         if (pinStartTime !== undefined) astrologer.pinStartTime = pinStartTime;
         if (pinEndTime !== undefined) astrologer.pinEndTime = pinEndTime;
 
+        const hasActiveChargeUpdate = chatPerMinute !== undefined || callPerMinute !== undefined || videoPerMinute !== undefined;
+        const hasOriginalChargeUpdate = originalChatPerMinute !== undefined || originalCallPerMinute !== undefined || originalVideoPerMinute !== undefined;
+
+        let nextChatC, nextCallC, nextVideoC;
+        if (hasActiveChargeUpdate || hasOriginalChargeUpdate) {
+            const existingCharges = astrologer.charges?.toObject ? astrologer.charges.toObject() : (astrologer.charges || {});
+            nextChatC = chatPerMinute !== undefined ? Math.max(0, parseFloat(chatPerMinute) || 0) : (existingCharges.chatPerMinute || 0);
+            nextCallC = callPerMinute !== undefined ? Math.max(0, parseFloat(callPerMinute) || 0) : (existingCharges.callPerMinute || 0);
+            nextVideoC = videoPerMinute !== undefined ? Math.max(0, parseFloat(videoPerMinute) || 0) : (existingCharges.videoPerMinute || 0);
+
+            if ((nextChatC > 0 && nextChatC < 15) || (nextCallC > 0 && nextCallC < 15) || (nextVideoC > 0 && nextVideoC < 15)) {
+                return res.status(400).json({ message: 'Charges must be at least 15' });
+            }
+
+            astrologer.charges = {
+                chatPerMinute: nextChatC,
+                callPerMinute: nextCallC,
+                videoPerMinute: nextVideoC,
+                originalChatPerMinute: originalChatPerMinute !== undefined
+                    ? Math.max(0, parseFloat(originalChatPerMinute) || 0)
+                    : (existingCharges.originalChatPerMinute || 0),
+                originalCallPerMinute: originalCallPerMinute !== undefined
+                    ? Math.max(0, parseFloat(originalCallPerMinute) || 0)
+                    : (existingCharges.originalCallPerMinute || 0),
+                originalVideoPerMinute: originalVideoPerMinute !== undefined
+                    ? Math.max(0, parseFloat(originalVideoPerMinute) || 0)
+                    : (existingCharges.originalVideoPerMinute || 0),
+            };
+        }
+
         await astrologer.save();
 
-        if (tdsPercentage !== undefined || pgPercentage !== undefined) {
+        if (tdsPercentage !== undefined || pgPercentage !== undefined || hasActiveChargeUpdate) {
             const user = await User.findById(req.params.id);
             if (user) {
                 if (tdsPercentage !== undefined) user.tdsPercentage = Number(tdsPercentage);
                 if (pgPercentage !== undefined) user.pgPercentage = Number(pgPercentage);
+                if (hasActiveChargeUpdate) {
+                    user.chatPrice = nextChatC;
+                    user.callPrice = nextCallC;
+                    user.videoPrice = nextVideoC;
+                }
                 await user.save();
             }
         }

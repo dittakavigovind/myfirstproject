@@ -49,6 +49,7 @@ export default function Dashboard() {
     const [showAddChart, setShowAddChart] = useState(false);
     const [chartForm, setChartForm] = useState({
         name: '',
+        gender: '',
         date: null,
         time: new Date(new Date().setHours(0, 0, 0, 0)),
         place: '',
@@ -301,7 +302,15 @@ export default function Dashboard() {
 
     const handleSaveChart = async (e) => {
         e.preventDefault();
-        if (!chartForm.name || !chartForm.date) {
+        if (!chartForm.name || chartForm.name.trim().length < 3) {
+            toast.error("Name must be at least 3 characters");
+            return;
+        }
+        if (!chartForm.gender) {
+            toast.error("Please select gender");
+            return;
+        }
+        if (!chartForm.date) {
             toast.error("Name and Date are required");
             return;
         }
@@ -310,6 +319,8 @@ export default function Dashboard() {
         try {
             const payload = {
                 ...chartForm,
+                name: chartForm.name.trim(),
+                gender: chartForm.gender,
                 date: chartForm.date.toISOString().split('T')[0],
                 time: chartForm.time.toTimeString().slice(0, 5)
             };
@@ -320,6 +331,7 @@ export default function Dashboard() {
                 setShowAddChart(false);
                 setChartForm({
                     name: '',
+                    gender: '',
                     date: null,
                     time: new Date(new Date().setHours(0, 0, 0, 0)),
                     place: '',
@@ -761,7 +773,14 @@ export default function Dashboard() {
                                                     {chart.name.charAt(0)}
                                                 </div>
                                                 <div className="flex-1 min-w-0">
-                                                    <h4 className="font-black text-slate-800 truncate">{chart.name}</h4>
+                                                    <h4 className="font-black text-slate-800 truncate flex items-center gap-2">
+                                                        <span className="truncate">{chart.name}</span>
+                                                        {chart.gender && (
+                                                            <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-600 shrink-0">
+                                                                {chart.gender === 'male' ? 'Boy' : chart.gender === 'female' ? 'Girl' : chart.gender}
+                                                            </span>
+                                                        )}
+                                                    </h4>
                                                     <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">
                                                         {(() => {
                                                             const d = new Date(chart.date);
@@ -1151,10 +1170,33 @@ export default function Dashboard() {
                                         <input
                                             type="text"
                                             value={chartForm.name}
+                                            minLength={3}
                                             onChange={(e) => setChartForm({ ...chartForm, name: e.target.value })}
                                             className="w-full border-none bg-slate-50 p-4 rounded-xl text-slate-800 outline-none focus:ring-2 focus:ring-blue-500/20 focus:bg-white transition-all font-bold placeholder:text-slate-300"
-                                            placeholder="e.g. Spouse, Child, Friend"
+                                            placeholder="e.g. Spouse, Child, Friend (min 3 chars)"
                                         />
+                                    </InputGroup>
+
+                                    <InputGroup label="Gender" required>
+                                        <div className="grid grid-cols-2 gap-3">
+                                            {[
+                                                { value: 'male', label: 'Boy / Male' },
+                                                { value: 'female', label: 'Girl / Female' }
+                                            ].map((opt) => (
+                                                <button
+                                                    key={opt.value}
+                                                    type="button"
+                                                    onClick={() => setChartForm({ ...chartForm, gender: opt.value })}
+                                                    className={`py-3 rounded-xl border-2 font-bold text-sm transition-all ${
+                                                        chartForm.gender === opt.value
+                                                            ? 'bg-indigo-50 border-indigo-600 text-indigo-700'
+                                                            : 'bg-slate-50 border-slate-100 text-slate-400 hover:border-slate-300'
+                                                    }`}
+                                                >
+                                                    {opt.label}
+                                                </button>
+                                            ))}
+                                        </div>
                                     </InputGroup>
 
                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
