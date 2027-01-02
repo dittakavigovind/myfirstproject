@@ -6,6 +6,16 @@ const { geocodePlace, searchPlaces } = require('../utils/geocoder');
 const seoController = require('./seoController');
 const { triggerDeployment } = require('../services/deploymentService');
 
+const slugifyName = (value) =>
+    (value || '')
+        .toString()
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '');
+
+const escapeRegex = (value) => (value || '').toString().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 const DEFAULT_ASTROLOGER_SKILLS = [
     'Vedic', 'Tarot', 'Numerology', 'Vastu', 'Palmistry', 'KP Astrology',
     'Nadi', 'Prashna', 'Face Reading', 'Lal Kitab', 'Psychic', 'Reiki',
@@ -267,7 +277,10 @@ exports.getAstrologerById = async (req, res) => {
         if (mongoose.Types.ObjectId.isValid(id)) {
             query = { _id: id };
         } else {
-            query = { slug: id };
+            const cleanId = (id || '').toString().trim().replace(/^-+|-+$/g, '');
+            query = cleanId
+                ? { $or: [{ slug: id }, { slug: cleanId }, { slug: { $regex: new RegExp(`^${escapeRegex(cleanId)}-+$`, 'i') } }] }
+                : { slug: id };
         }
 
         const astrologer = await Astrologer.findOne(query).populate('userId');
@@ -275,17 +288,20 @@ exports.getAstrologerById = async (req, res) => {
             return res.status(404).json({ message: 'Astrologer not found' });
         }
 
-        // Self-Healing: Generate Slug if missing
-        if (!astrologer.slug) {
-            const newSlug = astrologer.displayName.toLowerCase().replace(/ /g, '-').replace(/[^\w-]+/g, '');
-            // Check for collision
-            if (await Astrologer.findOne({ slug: newSlug })) {
-                // If it really collides during self-healing, we'll append a unique ID to avoid breaking the system, but this shouldn't happen moving forward.
-                astrologer.slug = `${newSlug}-${astrologer._id.toString().slice(-4)}`;
-            } else {
-                astrologer.slug = newSlug;
+        // Self-Healing: Generate or normalize slug if missing or has trailing/duplicate hyphens
+        const normalizedExistingSlug = astrologer.slug ? slugifyName(astrologer.slug) : '';
+        if (!astrologer.slug || normalizedExistingSlug !== astrologer.slug) {
+            const newSlug = slugifyName(astrologer.slug || astrologer.displayName);
+            if (newSlug) {
+                const collision = await Astrologer.findOne({ slug: newSlug, _id: { $ne: astrologer._id } });
+                if (!collision) {
+                    astrologer.slug = newSlug;
+                    await astrologer.save();
+                } else if (!astrologer.slug) {
+                    astrologer.slug = `${newSlug}-${astrologer._id.toString().slice(-4)}`;
+                    await astrologer.save();
+                }
             }
-            await astrologer.save();
         }
 
         let isBlockedByMe = false;
@@ -383,7 +399,7 @@ exports.updateCurrentAstrologer = async (req, res) => {
         let astrologer = await Astrologer.findOne({ userId: req.user.id });
 
         if (!astrologer) {
-            const newSlug = (name || "Astrologer").toLowerCase().replace(/ /g, '-').replace(/[^\w-]+/g, '');
+            const newSlug = slugifyName(name || "Astrologer");
             if (await Astrologer.findOne({ $or: [{ slug: newSlug }, { displayName: name || "Astrologer" }] })) {
                 return res.status(400).json({ message: 'Display Name is already taken. Please choose a different one.' });
             }
@@ -396,7 +412,7 @@ exports.updateCurrentAstrologer = async (req, res) => {
 
         // Map Frontend fields to Backend Model fields
         if (name && name !== astrologer.displayName) {
-            const newSlug = name.toLowerCase().replace(/ /g, '-').replace(/[^\w-]+/g, '');
+            const newSlug = slugifyName(name);
             if (await Astrologer.findOne({ $or: [{ slug: newSlug }, { displayName: { $regex: new RegExp(`^${name}$`, 'i') } }], userId: { $ne: req.user.id } })) {
                 return res.status(400).json({ message: 'Display Name is already taken. Please choose a different one.' });
             }
@@ -507,7 +523,7 @@ exports.createAstrologer = async (req, res) => {
         }
 
         // 2. Generate Unique Slug
-        const slug = displayName.toLowerCase().replace(/ /g, '-').replace(/[^\w-]+/g, '');
+        const slug = slugifyName(displayName);
 
         if (await Astrologer.findOne({ $or: [{ slug }, { displayName: { $regex: new RegExp(`^${displayName}$`, 'i') } }] })) {
             return res.status(400).json({ message: 'Display Name is already taken or too similar to an existing one. Please choose a different one.' });
@@ -575,7 +591,7 @@ exports.updateAstrologer = async (req, res) => {
 
         // Partial Update
         if (displayName && displayName !== astrologer.displayName) {
-            const newSlug = displayName.toLowerCase().replace(/ /g, '-').replace(/[^\w-]+/g, '');
+            const newSlug = slugifyName(displayName);
             if (await Astrologer.findOne({ $or: [{ slug: newSlug }, { displayName: { $regex: new RegExp(`^${displayName}$`, 'i') } }], _id: { $ne: astrologer._id } })) {
                 return res.status(400).json({ message: 'Display Name is already taken or too similar to an existing one. Please choose a different one.' });
             }
@@ -706,7 +722,7 @@ exports.checkDisplayName = async (req, res) => {
         const { name, excludeId } = req.query;
         if (!name) return res.status(400).json({ message: 'Name is required' });
 
-        const slug = name.toLowerCase().replace(/ /g, '-').replace(/[^\w-]+/g, '');
+        const slug = slugifyName(name);
         const query = { $or: [{ slug }, { displayName: { $regex: new RegExp(`^${name}$`, 'i') } }] };
         if (excludeId) {
             query._id = { $ne: excludeId };

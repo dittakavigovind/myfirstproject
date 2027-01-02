@@ -236,16 +236,23 @@ export default function AstrologerProfileClient() {
 
     const handleShare = () => {
         if (!astrologer) return;
-        const shareText = `Check out ${astrologer.displayName || astrologer.name} on Way2Astro!`;
-        const baseUrl = process.env.NEXT_PUBLIC_APP_URL || window.location.origin;
-        const shareUrl = `${baseUrl}/astrologer?id=${astrologer.slug || astrologer._id}`;
+        const name = (astrologer.displayName || astrologer.name || "this astrologer").trim();
+        const shareText = `Check out ${name} on Way2Astro!`;
+        const envUrl = (process.env.NEXT_PUBLIC_APP_URL || "").trim().replace(/\/+$/, "");
+        const baseUrl = envUrl && !envUrl.includes("localhost") ? envUrl : "https://way2astro.com";
+        const cleanIdentifier = (astrologer.slug || astrologer._id || "")
+            .toString()
+            .trim()
+            .replace(/-+/g, "-")
+            .replace(/^-+|-+$/g, "");
+        const shareUrl = `${baseUrl}/astrologers/details?id=${encodeURIComponent(cleanIdentifier)}`;
 
         const whatsappUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(shareText + "\n" + shareUrl)}`;
 
         if (navigator.share) {
             navigator
                 .share({
-                    title: astrologer.displayName,
+                    title: name,
                     text: shareText,
                     url: shareUrl
                 })
